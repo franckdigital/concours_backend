@@ -10,6 +10,8 @@ from .views import (
     user_profile, user_stats, DifficulteViewSet,
     # Nouveaux ViewSets pour la navigation ENA
     LeconViewSet, ContenuPedagogiqueViewSet, SessionZoomLiveViewSet, ENANavigationViewSet,
+    # ViewSets pour la hiérarchie Catégorie > SousCategorie > Domaine
+    CategorieViewSet, SousCategorieViewSet, DomaineViewSet,
     # ViewSets pour le système d'examens ENA
     EvaluationViewSet, ExamenNationalViewSet, SessionExamenViewSet, exam_stats,
     # ViewSets pour les questions d'examen national
@@ -59,6 +61,11 @@ router.register(r'lecons', LeconViewSet, basename='lecons')
 router.register(r'contenus-pedagogiques', ContenuPedagogiqueViewSet, basename='contenus_pedagogiques')
 router.register(r'sessions-zoom', SessionZoomLiveViewSet, basename='sessions_zoom')
 router.register(r'ena-navigation', ENANavigationViewSet, basename='ena_navigation')
+
+# Routes pour la hiérarchie Catégorie > SousCategorie > Domaine
+router.register(r'categories', CategorieViewSet, basename='categories')
+router.register(r'sous-categories', SousCategorieViewSet, basename='sous_categories')
+router.register(r'domaines', DomaineViewSet, basename='domaines')
 
 # Routes pour le système d'examens ENA
 router.register(r'evaluations', EvaluationViewSet, basename='evaluations')

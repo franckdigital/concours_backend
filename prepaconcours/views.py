@@ -28,7 +28,8 @@ from .models import (
     Tentative, ReponseTentative, Certificat, ImportExcel, SessionQuiz,
     Lecon, ContenuPedagogique, SessionZoomLive,
     Evaluation, ExamenNational, SessionExamen, ParticipationExamen,
-    QuestionExamen, SessionComposition, ReponseComposition
+    QuestionExamen, SessionComposition, ReponseComposition,
+    Categorie, SousCategorie, Domaine
 )
 from .serializers import (
     CycleSerializer, MatiereSerializer, UtilisateurSerializer,
@@ -37,7 +38,8 @@ from .serializers import (
     LeconSerializer, ContenuPedagogiqueSerializer, SessionZoomLiveSerializer,
     EvaluationSerializer, ExamenNationalSerializer, ClassementExamenSerializer,
     SessionExamenSerializer, ParticipationExamenSerializer, QuestionExamenSerializer, QuestionExamenDetailSerializer, QuestionExamenPublicSerializer,
-    SessionCompositionSerializer, ReponseCompositionSerializer
+    SessionCompositionSerializer, ReponseCompositionSerializer,
+    CategorieSerializer, SousCategorieSerializer, DomaineSerializer
 )
 
 from rest_framework.permissions import AllowAny, IsAdminUser
@@ -2629,8 +2631,81 @@ class RequestIPResetView(APIView):
 
 # === ViewSets pour la navigation ENA par tours ===
 
+# --- ViewSets pour la hiérarchie Catégorie > SousCategorie > Domaine ---
+
+class CategorieViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les catégories (niveau 1 de la hiérarchie)"""
+    queryset = Categorie.objects.all()
+    serializer_class = CategorieSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        matiere_id = self.request.query_params.get('matiere_id')
+        include_inactive = self.request.query_params.get('include_inactive', 'false')
+        
+        if matiere_id:
+            queryset = queryset.filter(matiere_id=matiere_id)
+        
+        if include_inactive.lower() != 'true':
+            queryset = queryset.filter(active=True)
+            
+        return queryset.order_by('ordre', 'nom')
+
+
+class SousCategorieViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les sous-catégories (niveau 2 de la hiérarchie)"""
+    queryset = SousCategorie.objects.all()
+    serializer_class = SousCategorieSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        categorie_id = self.request.query_params.get('categorie_id')
+        matiere_id = self.request.query_params.get('matiere_id')
+        include_inactive = self.request.query_params.get('include_inactive', 'false')
+        
+        if categorie_id:
+            queryset = queryset.filter(categorie_id=categorie_id)
+        if matiere_id:
+            queryset = queryset.filter(categorie__matiere_id=matiere_id)
+        
+        if include_inactive.lower() != 'true':
+            queryset = queryset.filter(active=True)
+            
+        return queryset.order_by('ordre', 'nom')
+
+
+class DomaineViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les domaines (niveau 3 de la hiérarchie)"""
+    queryset = Domaine.objects.all()
+    serializer_class = DomaineSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        sous_categorie_id = self.request.query_params.get('sous_categorie_id')
+        matiere_id = self.request.query_params.get('matiere_id')
+        include_inactive = self.request.query_params.get('include_inactive', 'false')
+        
+        if sous_categorie_id:
+            queryset = queryset.filter(sous_categorie_id=sous_categorie_id)
+        if matiere_id:
+            # Domaines liés directement à la matière ou via la hiérarchie
+            from django.db.models import Q
+            queryset = queryset.filter(
+                Q(matiere_id=matiere_id) | 
+                Q(sous_categorie__categorie__matiere_id=matiere_id)
+            )
+        
+        if include_inactive.lower() != 'true':
+            queryset = queryset.filter(active=True)
+            
+        return queryset.order_by('ordre', 'nom')
+
+
 class LeconViewSet(viewsets.ModelViewSet):
-    """ViewSet pour les leçons (catégories) du premier tour ENA"""
+    """ViewSet pour les leçons du premier tour ENA"""
     queryset = Lecon.objects.all()
     serializer_class = LeconSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -2638,11 +2713,14 @@ class LeconViewSet(viewsets.ModelViewSet):
     def get_queryset(self):
         queryset = super().get_queryset()
         matiere_id = self.request.query_params.get('matiere_id')
+        domaine_id = self.request.query_params.get('domaine_id')
         type_lecon = self.request.query_params.get('type_lecon')
         include_inactive = self.request.query_params.get('include_inactive', 'false')
         
         if matiere_id:
             queryset = queryset.filter(matiere_id=matiere_id)
+        if domaine_id:
+            queryset = queryset.filter(domaine_id=domaine_id)
         if type_lecon:
             queryset = queryset.filter(type_lecon=type_lecon)
         
@@ -2650,7 +2728,7 @@ class LeconViewSet(viewsets.ModelViewSet):
         if include_inactive.lower() != 'true':
             queryset = queryset.filter(active=True)
             
-        return queryset
+        return queryset.order_by('ordre', 'nom')
 
 class ContenuPedagogiqueViewSet(viewsets.ModelViewSet):
     """ViewSet pour les contenus pédagogiques (PDF/vidéo) du second tour ENA"""

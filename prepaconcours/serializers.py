@@ -5,7 +5,8 @@ from .models import (
     Lecon, ContenuPedagogique, SessionZoomLive,
     Evaluation, ExamenNational, SessionExamen, ParticipationExamen,
     QuestionExamen, SessionComposition, ReponseComposition,
-    Plan, Abonnement, Transaction, QuotaUtilisation
+    Plan, Abonnement, Transaction, QuotaUtilisation,
+    Categorie, SousCategorie, Domaine
 )
 
 class CycleSerializer(serializers.ModelSerializer):
@@ -38,13 +39,68 @@ class MatiereSerializer(serializers.ModelSerializer):
         # Pour les autres concours, compter les contenus pédagogiques par défaut
         return ContenuPedagogique.objects.filter(matiere=obj, active=True).count()
 
+
+# === Serializers pour la hiérarchie Catégorie > SousCategorie > Domaine ===
+
+class CategorieSerializer(serializers.ModelSerializer):
+    matiere_nom = serializers.CharField(source='matiere.nom', read_only=True)
+    nb_sous_categories = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Categorie
+        fields = ['id', 'nom', 'matiere', 'matiere_nom', 'description', 'icone', 'couleur', 
+                  'ordre', 'active', 'date_creation', 'nb_sous_categories']
+    
+    def get_nb_sous_categories(self, obj):
+        return obj.sous_categories.filter(active=True).count()
+
+
+class SousCategorieSerializer(serializers.ModelSerializer):
+    categorie_nom = serializers.CharField(source='categorie.nom', read_only=True)
+    matiere_nom = serializers.CharField(source='categorie.matiere.nom', read_only=True)
+    nb_domaines = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SousCategorie
+        fields = ['id', 'nom', 'categorie', 'categorie_nom', 'matiere_nom', 'description', 
+                  'icone', 'couleur', 'ordre', 'active', 'date_creation', 'nb_domaines']
+    
+    def get_nb_domaines(self, obj):
+        return obj.domaines.filter(active=True).count()
+
+
+class DomaineSerializer(serializers.ModelSerializer):
+    sous_categorie_nom = serializers.CharField(source='sous_categorie.nom', read_only=True, allow_null=True)
+    matiere_nom = serializers.SerializerMethodField()
+    nb_lecons = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = Domaine
+        fields = ['id', 'nom', 'sous_categorie', 'sous_categorie_nom', 'matiere', 'matiere_nom',
+                  'description', 'icone', 'couleur', 'ordre', 'active', 'date_creation', 'nb_lecons']
+    
+    def get_matiere_nom(self, obj):
+        matiere = obj.get_matiere()
+        return matiere.nom if matiere else None
+    
+    def get_nb_lecons(self, obj):
+        return obj.lecons.filter(active=True).count()
+
+
 class LeconSerializer(serializers.ModelSerializer):
     matiere_nom = serializers.CharField(source='matiere.nom', read_only=True)
+    domaine_nom = serializers.CharField(source='domaine.nom', read_only=True, allow_null=True)
+    full_path = serializers.SerializerMethodField()
     nb_questions_disponibles = serializers.SerializerMethodField()
     
     class Meta:
         model = Lecon
-        fields = '__all__'
+        fields = ['id', 'nom', 'matiere', 'matiere_nom', 'domaine', 'domaine_nom', 'full_path',
+                  'description', 'type_lecon', 'ordre', 'active', 'date_creation', 'nb_questions_disponibles']
+    
+    def get_full_path(self, obj):
+        """Retourne le chemin complet de la hiérarchie"""
+        return obj.get_full_path()
     
     def get_nb_questions_disponibles(self, obj):
         """Calcule le nombre de questions disponibles pour cette leçon"""

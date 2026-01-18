@@ -74,6 +74,105 @@ class Matiere(models.Model):
                 return f"{self.nom} - {self.get_tour_ena_display()}"
         return f"{self.nom} ({self.cycle.nom if self.cycle else 'Sans cycle'})"
 
+# --- Catégorie (niveau 1 de la hiérarchie après Matière) ---
+class Categorie(models.Model):
+    """
+    Catégorie de contenu (ex: Afrique, Europe, Asie pour Culture générale)
+    Hiérarchie: Matière > Catégorie > SousCategorie > Domaine > Leçon > Questions
+    """
+    nom = models.CharField(max_length=200, help_text="Nom de la catégorie (ex: Afrique, Europe)")
+    matiere = models.ForeignKey(Matiere, on_delete=models.CASCADE, related_name='categories',
+                               help_text="Matière parente")
+    description = models.TextField(null=True, blank=True, help_text="Description de la catégorie")
+    icone = models.CharField(max_length=50, null=True, blank=True, help_text="Nom de l'icône (Ionicons)")
+    couleur = models.CharField(max_length=7, default='#667eea', help_text="Code couleur hex")
+    
+    ordre = models.PositiveIntegerField(default=0, help_text="Ordre d'affichage")
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('nom', 'matiere')
+        verbose_name = "Catégorie"
+        verbose_name_plural = "Catégories"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.matiere.nom})"
+
+
+# --- Sous-Catégorie (niveau 2 de la hiérarchie) ---
+class SousCategorie(models.Model):
+    """
+    Sous-catégorie de contenu (ex: Côte d'Ivoire, Sénégal pour Afrique)
+    Hiérarchie: Matière > Catégorie > SousCategorie > Domaine > Leçon > Questions
+    """
+    nom = models.CharField(max_length=200, help_text="Nom de la sous-catégorie (ex: Côte d'Ivoire)")
+    categorie = models.ForeignKey(Categorie, on_delete=models.CASCADE, related_name='sous_categories',
+                                  help_text="Catégorie parente")
+    description = models.TextField(null=True, blank=True, help_text="Description de la sous-catégorie")
+    icone = models.CharField(max_length=50, null=True, blank=True, help_text="Nom de l'icône (Ionicons)")
+    couleur = models.CharField(max_length=7, default='#764ba2', help_text="Code couleur hex")
+    
+    ordre = models.PositiveIntegerField(default=0, help_text="Ordre d'affichage")
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('nom', 'categorie')
+        verbose_name = "Sous-catégorie"
+        verbose_name_plural = "Sous-catégories"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.categorie.nom})"
+
+
+# --- Domaine (niveau 3 de la hiérarchie) ---
+class Domaine(models.Model):
+    """
+    Domaine de contenu (ex: Sport, Politique, Économie)
+    Hiérarchie: Matière > Catégorie > SousCategorie > Domaine > Leçon > Questions
+    """
+    nom = models.CharField(max_length=200, help_text="Nom du domaine (ex: Sport, Politique)")
+    sous_categorie = models.ForeignKey(SousCategorie, on_delete=models.CASCADE, related_name='domaines',
+                                       null=True, blank=True, help_text="Sous-catégorie parente (optionnel)")
+    # Lien direct avec la matière si pas de hiérarchie complète
+    matiere = models.ForeignKey(Matiere, on_delete=models.CASCADE, related_name='domaines',
+                               null=True, blank=True, help_text="Matière directe (si pas de catégorie/sous-catégorie)")
+    description = models.TextField(null=True, blank=True, help_text="Description du domaine")
+    icone = models.CharField(max_length=50, null=True, blank=True, help_text="Nom de l'icône (Ionicons)")
+    couleur = models.CharField(max_length=7, default='#00b894', help_text="Code couleur hex")
+    
+    ordre = models.PositiveIntegerField(default=0, help_text="Ordre d'affichage")
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        # Doit avoir soit une sous_categorie, soit une matiere directe
+        if not self.sous_categorie and not self.matiere:
+            raise ValidationError("Un domaine doit être lié à une sous-catégorie ou directement à une matière")
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        verbose_name = "Domaine"
+        verbose_name_plural = "Domaines"
+    
+    def __str__(self):
+        if self.sous_categorie:
+            return f"{self.nom} ({self.sous_categorie.nom})"
+        return f"{self.nom} ({self.matiere.nom if self.matiere else 'Sans parent'})"
+    
+    def get_matiere(self):
+        """Retourne la matière associée (directement ou via la hiérarchie)"""
+        if self.matiere:
+            return self.matiere
+        if self.sous_categorie:
+            return self.sous_categorie.categorie.matiere
+        return None
+
+
 # --- Leçon (catégories de leçons pour quiz et évaluations ENA) ---
 TYPE_LECON_CHOICES = [
     ('quiz', 'Quiz ENA'),
@@ -81,12 +180,19 @@ TYPE_LECON_CHOICES = [
 ]
 
 class Lecon(models.Model):
-    """Représente une catégorie de leçon pour les quiz ou évaluations ENA (ex: sport, éducation, science pour culture générale)"""
+    """
+    Représente une leçon pour les quiz ou évaluations ENA (ex: Basket, Football pour Sport)
+    Hiérarchie: Matière > Catégorie > SousCategorie > Domaine > Leçon > Questions
+    """
     
-    nom = models.CharField(max_length=200, help_text="Nom de la catégorie (ex: Sport, Éducation, Science)")
+    nom = models.CharField(max_length=200, help_text="Nom de la leçon (ex: Basket, Football)")
+    # Lien avec le domaine (optionnel)
+    domaine = models.ForeignKey(Domaine, on_delete=models.CASCADE, related_name='lecons',
+                                null=True, blank=True, help_text="Domaine parent (optionnel)")
+    # Lien direct avec la matière pour compatibilité
     matiere = models.ForeignKey(Matiere, on_delete=models.CASCADE, related_name='lecons', 
                                help_text="Matière ENA (premier tour)")
-    description = models.TextField(null=True, blank=True, help_text="Description de cette catégorie de leçon")
+    description = models.TextField(null=True, blank=True, help_text="Description de la leçon")
     type_lecon = models.CharField(max_length=20, choices=TYPE_LECON_CHOICES, default='quiz',
                                   help_text="Type de leçon: quiz ou évaluation")
     
@@ -103,12 +209,25 @@ class Lecon(models.Model):
     class Meta:
         ordering = ['ordre', 'nom']
         unique_together = ('nom', 'matiere', 'type_lecon')
-        verbose_name = "Leçon (Catégorie ENA)"
-        verbose_name_plural = "Leçons (Catégories ENA)"
+        verbose_name = "Leçon"
+        verbose_name_plural = "Leçons"
     
     def __str__(self):
         type_display = "Quiz" if self.type_lecon == 'quiz' else "Éval"
+        if self.domaine:
+            return f"{self.nom} ({self.domaine.nom}) - {type_display}"
         return f"{self.nom} ({self.matiere.nom}) - {type_display}"
+    
+    def get_full_path(self):
+        """Retourne le chemin complet de la hiérarchie"""
+        parts = [self.matiere.nom]
+        if self.domaine:
+            if self.domaine.sous_categorie:
+                parts.append(self.domaine.sous_categorie.categorie.nom)
+                parts.append(self.domaine.sous_categorie.nom)
+            parts.append(self.domaine.nom)
+        parts.append(self.nom)
+        return " > ".join(parts)
 
 # --- Contenu Pédagogique (pour second tour ENA uniquement) ---
 class ContenuPedagogique(models.Model):
