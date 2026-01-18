@@ -4607,7 +4607,7 @@ def import_questions_excel(request):
     """
     Import des questions régulières (Question model) depuis un fichier Excel.
     Colonnes requises: texte, type_question, matiere_nom, lecon_nom
-    Colonnes optionnelles: choix_a, choix_b, choix_c, choix_d, bonne_reponse, explication, reponse_attendue
+    Colonnes optionnelles: categorie_nom, sous_categorie_nom, domaine_nom, choix_a, choix_b, choix_c, choix_d, bonne_reponse, explication, reponse_attendue
     """
     if 'file' not in request.FILES:
         return Response({
@@ -4656,6 +4656,11 @@ def import_questions_excel(request):
                 matiere_nom = str(row['matiere_nom']).strip()
                 lecon_nom = str(row['lecon_nom']).strip()
                 
+                # Colonnes optionnelles de hiérarchie
+                categorie_nom = str(row.get('categorie_nom', '')).strip() if pd.notna(row.get('categorie_nom')) else ''
+                sous_categorie_nom = str(row.get('sous_categorie_nom', '')).strip() if pd.notna(row.get('sous_categorie_nom')) else ''
+                domaine_nom = str(row.get('domaine_nom', '')).strip() if pd.notna(row.get('domaine_nom')) else ''
+                
                 # Trouver ou créer la matière
                 matiere = Matiere.objects.filter(nom__iexact=matiere_nom).first()
                 if not matiere:
@@ -4663,12 +4668,30 @@ def import_questions_excel(request):
                     questions_echouees += 1
                     continue
                 
+                # Trouver le domaine si la hiérarchie est spécifiée
+                domaine = None
+                if categorie_nom and sous_categorie_nom and domaine_nom:
+                    # Chercher la catégorie
+                    categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
+                    if categorie:
+                        # Chercher la sous-catégorie
+                        sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
+                        if sous_categorie:
+                            # Chercher le domaine
+                            domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
+                            if not domaine:
+                                logger.warning(f"Ligne {index+2}: Domaine '{domaine_nom}' non trouvé pour la hiérarchie spécifiée")
+                
                 # Trouver ou créer la leçon (type quiz)
-                lecon = Lecon.objects.filter(nom__iexact=lecon_nom, matiere=matiere, type_lecon='quiz').first()
+                lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere, 'type_lecon': 'quiz'}
+                if domaine:
+                    lecon_filter['domaine'] = domaine
+                
+                lecon = Lecon.objects.filter(**lecon_filter).first()
                 if not lecon:
                     # Créer la leçon si elle n'existe pas (type quiz)
-                    lecon = Lecon.objects.create(nom=lecon_nom, matiere=matiere, type_lecon='quiz')
-                    logger.info(f"Leçon quiz créée: {lecon_nom} pour matière {matiere_nom}")
+                    lecon = Lecon.objects.create(nom=lecon_nom, matiere=matiere, type_lecon='quiz', domaine=domaine)
+                    logger.info(f"Leçon quiz créée: {lecon_nom} pour matière {matiere_nom}" + (f" dans domaine {domaine_nom}" if domaine else ""))
                 
                 # Récupérer l'image base64 si présente
                 image_base64 = None
@@ -4748,6 +4771,7 @@ def import_questions_excel(request):
 def template_excel_questions(request):
     """
     Génère un template Excel pour l'import des questions régulières.
+    Inclut maintenant la hiérarchie (catégorie, sous-catégorie, domaine).
     """
     import pandas as pd
     from django.http import HttpResponse
@@ -4755,18 +4779,21 @@ def template_excel_questions(request):
     
     # Créer un DataFrame avec les colonnes requises et des exemples
     data = {
-        'texte': ['Quelle est la capitale de la France ?', 'Le soleil tourne autour de la terre.', 'Quels sont les océans ?', 'Trouvez le nombre manquant dans la série'],
+        'texte': ['Quelle est la capitale de la France ?', 'Le soleil tourne autour de la terre.', 'Quels sont les océans ?', 'Quel film ivoirien a remporté un oscar ?'],
         'type_question': ['choix_unique', 'vrai_faux', 'choix_multiple', 'choix_unique'],
-        'matiere_nom': ['Culture Générale', 'Sciences', 'Géographie', 'Logique numérique'],
-        'lecon_nom': ['Géographie mondiale', 'Astronomie', 'Les océans', 'Séries numériques'],
-        'choix_a': ['Paris', '', 'Atlantique', '25'],
-        'choix_b': ['Londres', '', 'Pacifique', '30'],
-        'choix_c': ['Berlin', '', 'Indien', '35'],
-        'choix_d': ['Madrid', '', 'Arctique', '40'],
-        'bonne_reponse': ['A', 'FAUX', 'A,B,C,D', 'A'],
-        'explication': ['Paris est la capitale de la France depuis...', 'C\'est la Terre qui tourne autour du Soleil.', 'Il y a 5 océans principaux.', 'La suite suit le pattern +5'],
+        'matiere_nom': ['Culture Générale', 'Sciences', 'Géographie', 'Culture générale'],
+        'categorie_nom': ['', '', '', 'Afrique'],
+        'sous_categorie_nom': ['', '', '', 'Côte d\'Ivoire'],
+        'domaine_nom': ['', '', '', 'Cinéma'],
+        'lecon_nom': ['Géographie mondiale', 'Astronomie', 'Les océans', 'Films ivoiriens'],
+        'choix_a': ['Paris', '', 'Atlantique', 'Black Panther'],
+        'choix_b': ['Londres', '', 'Pacifique', 'La nuit de la vérité'],
+        'choix_c': ['Berlin', '', 'Indien', 'Visages de femmes'],
+        'choix_d': ['Madrid', '', 'Arctique', 'Aucun'],
+        'bonne_reponse': ['A', 'FAUX', 'A,B,C,D', 'D'],
+        'explication': ['Paris est la capitale de la France depuis...', 'C\'est la Terre qui tourne autour du Soleil.', 'Il y a 5 océans principaux.', 'Aucun film ivoirien n\'a encore remporté d\'Oscar.'],
         'reponse_attendue': ['', '', '', ''],
-        'image_base64': ['', '', '', 'data:image/png;base64,... (collez ici l\'image encodée en base64)']
+        'image_base64': ['', '', '', '']
     }
     
     df = pd.DataFrame(data)
@@ -4775,6 +4802,32 @@ def template_excel_questions(request):
     output = io.BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Questions')
+        
+        # Ajouter une feuille d'instructions
+        instructions = pd.DataFrame({
+            'Instructions': [
+                '=== TEMPLATE IMPORT QUESTIONS QUIZ ===',
+                '',
+                'Colonnes obligatoires:',
+                '- texte: Le texte de la question',
+                '- type_question: choix_unique, choix_multiple, vrai_faux, texte_court, texte_long',
+                '- matiere_nom: Nom exact de la matière (doit exister dans le système)',
+                '',
+                'Colonnes optionnelles pour la hiérarchie:',
+                '- categorie_nom: Nom de la catégorie (ex: Afrique, Europe)',
+                '- sous_categorie_nom: Nom de la sous-catégorie (ex: Côte d\'Ivoire, France)',
+                '- domaine_nom: Nom du domaine (ex: Sport, Cinéma, Histoire)',
+                '- lecon_nom: Nom de la leçon (sera créée si n\'existe pas)',
+                '',
+                'Colonnes pour les réponses:',
+                '- choix_a, choix_b, choix_c, choix_d: Les propositions de réponse',
+                '- bonne_reponse: A, B, C, D ou combinaison A,B,C pour choix_multiple. VRAI ou FAUX pour vrai_faux',
+                '- explication: Explication de la bonne réponse',
+                '- reponse_attendue: Pour les questions texte_court/texte_long',
+                '- image_base64: Image encodée en base64 (optionnel)',
+            ]
+        })
+        instructions.to_excel(writer, index=False, sheet_name='Instructions')
     
     output.seek(0)
     
@@ -5282,6 +5335,11 @@ def import_questions_evaluation(request):
                 lecon_nom = str(row.get('lecon_nom', '')).strip() if pd.notna(row.get('lecon_nom')) else ''
                 explication = str(row.get('explication', '')).strip() if pd.notna(row.get('explication')) else ''
                 
+                # Colonnes optionnelles de hiérarchie
+                categorie_nom = str(row.get('categorie_nom', '')).strip() if pd.notna(row.get('categorie_nom')) else ''
+                sous_categorie_nom = str(row.get('sous_categorie_nom', '')).strip() if pd.notna(row.get('sous_categorie_nom')) else ''
+                domaine_nom = str(row.get('domaine_nom', '')).strip() if pd.notna(row.get('domaine_nom')) else ''
+                
                 # Champs optionnels avancés
                 reponse_attendue = str(row.get('reponse_attendue', '')).strip() if pd.notna(row.get('reponse_attendue')) else ''
                 correction_mode = str(row.get('correction_mode', 'exacte')).strip().lower() if pd.notna(row.get('correction_mode')) else 'exacte'
@@ -5323,20 +5381,36 @@ def import_questions_evaluation(request):
                     questions_echouees += 1
                     continue
                 
+                # Trouver le domaine si la hiérarchie est spécifiée
+                domaine = None
+                if categorie_nom and sous_categorie_nom and domaine_nom:
+                    categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
+                    if categorie:
+                        sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
+                        if sous_categorie:
+                            domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
+                            if not domaine:
+                                logger.warning(f"Ligne {index + 2}: Domaine '{domaine_nom}' non trouvé pour la hiérarchie spécifiée")
+                
                 # Trouver ou créer la leçon
                 lecon = None
                 if lecon_nom:
-                    try:
-                        lecon = Lecon.objects.get(nom__iexact=lecon_nom, matiere=matiere)
-                    except Lecon.DoesNotExist:
+                    # Chercher d'abord avec le domaine si spécifié
+                    lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere}
+                    if domaine:
+                        lecon_filter['domaine'] = domaine
+                    
+                    lecon = Lecon.objects.filter(**lecon_filter).first()
+                    if not lecon:
                         # Créer la leçon si elle n'existe pas (type évaluation)
                         lecon = Lecon.objects.create(
                             nom=lecon_nom,
                             matiere=matiere,
+                            domaine=domaine,
                             type_lecon='evaluation',
                             ordre=Lecon.objects.filter(matiere=matiere, type_lecon='evaluation').count() + 1
                         )
-                        logger.info(f"Leçon '{lecon_nom}' créée pour la matière '{matiere_nom}'")
+                        logger.info(f"Leçon '{lecon_nom}' créée pour la matière '{matiere_nom}'" + (f" dans domaine '{domaine_nom}'" if domaine else ""))
                 else:
                     # Utiliser la première leçon évaluation de la matière ou en créer une par défaut
                     lecon = Lecon.objects.filter(matiere=matiere, type_lecon='evaluation').first()
@@ -5465,8 +5539,8 @@ def template_excel_evaluation(request):
             'Quel est le passé simple du verbe "aller" à la 3ème personne du singulier ?',
             # Texte long
             'Expliquez brièvement le concept de séparation des pouvoirs.',
-            # Autre exemple choix unique
-            'Dans la suite 2, 4, 8, 16, quel est le nombre suivant ?'
+            # Autre exemple avec hiérarchie
+            'Quel film ivoirien a remporté un oscar ?'
         ],
         'type_question': [
             'choix_unique',
@@ -5482,7 +5556,31 @@ def template_excel_evaluation(request):
             'Culture Générale',
             'Aptitude verbale',
             'Culture Générale',
-            'Logique numérique'
+            'Culture générale'
+        ],
+        'categorie_nom': [
+            '',
+            '',
+            '',
+            '',
+            '',
+            'Afrique'
+        ],
+        'sous_categorie_nom': [
+            '',
+            '',
+            '',
+            '',
+            '',
+            'Côte d\'Ivoire'
+        ],
+        'domaine_nom': [
+            '',
+            '',
+            '',
+            '',
+            '',
+            'Cinéma'
         ],
         'lecon_nom': [
             'Géographie',
@@ -5490,7 +5588,7 @@ def template_excel_evaluation(request):
             'Histoire',
             'Conjugaison',
             'Droit constitutionnel',
-            'Suites numériques'
+            'Films ivoiriens'
         ],
         'choix_a': ['Dakar', 'Sénégal', '', '', '', '24'],
         'choix_b': ['Abidjan', 'Nigeria', '', '', '', '32'],
@@ -5548,7 +5646,9 @@ def template_excel_evaluation(request):
         # Feuille d'aide avec les instructions
         aide_data = {
             'Colonne': [
-                'texte', 'type_question', 'matiere_nom', 'lecon_nom',
+                'texte', 'type_question', 'matiere_nom', 
+                'categorie_nom', 'sous_categorie_nom', 'domaine_nom',
+                'lecon_nom',
                 'choix_a à choix_e', 'bonne_reponse', 'reponse_attendue',
                 'correction_mode', 'explication', 'temps_limite'
             ],
@@ -5556,6 +5656,9 @@ def template_excel_evaluation(request):
                 'Texte de la question (OBLIGATOIRE)',
                 'choix_unique, choix_multiple, vrai_faux, texte_court, texte_long (OBLIGATOIRE)',
                 'Nom exact de la matière ENA (OBLIGATOIRE)',
+                'Nom de la catégorie (optionnel - ex: Afrique, Europe)',
+                'Nom de la sous-catégorie (optionnel - ex: Côte d\'Ivoire, France)',
+                'Nom du domaine (optionnel - ex: Sport, Cinéma, Histoire)',
                 'Nom de la leçon/thème (Recommandé - sera créée si inexistante)',
                 'Propositions de réponse (pour choix_unique/multiple uniquement)',
                 'A, B, C, D, E ou A,B,C pour multiple | VRAI ou FAUX pour vrai_faux',
