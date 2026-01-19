@@ -5768,3 +5768,46 @@ def mark_questions_as_evaluation(request):
             'error': str(e)
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def debug_second_tour(request):
+    """
+    Endpoint de debug pour vérifier les données du Second Tour ENA.
+    Retourne les cycles, matières et contenus pédagogiques.
+    """
+    try:
+        # Récupérer tous les cycles
+        cycles = list(Cycle.objects.all().values('id', 'nom'))
+        
+        # Récupérer les matières du second tour ENA
+        matieres_second_tour = list(Matiere.objects.filter(
+            choix_concours='ENA',
+            tour_ena='second_tour'
+        ).values('id', 'nom', 'cycle_id', 'cycle__nom', 'tour_ena'))
+        
+        # Récupérer tous les contenus pédagogiques
+        contenus = list(ContenuPedagogique.objects.all().values(
+            'id', 'titre', 'matiere_id', 'matiere__nom', 'matiere__cycle_id',
+            'matiere__cycle__nom', 'type_contenu', 'fichier_pdf', 'youtube_video_id', 'active'
+        ))
+        
+        return Response({
+            'success': True,
+            'cycles': cycles,
+            'matieres_second_tour': matieres_second_tour,
+            'contenus_pedagogiques': contenus,
+            'stats': {
+                'total_cycles': len(cycles),
+                'total_matieres_second_tour': len(matieres_second_tour),
+                'total_contenus': len(contenus),
+                'contenus_actifs': len([c for c in contenus if c['active']])
+            }
+        })
+    except Exception as e:
+        logger.error(f'Erreur debug_second_tour: {e}')
+        return Response({
+            'success': False,
+            'error': str(e)
+        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+

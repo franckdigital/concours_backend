@@ -126,6 +126,11 @@ class ContenuPedagogiqueSerializer(serializers.ModelSerializer):
                 'nom': obj.matiere.cycle.nom
             }
         return None
+    
+    def create(self, validated_data):
+        # Forcer active=True à la création
+        validated_data['active'] = True
+        return super().create(validated_data)
 
 class SessionZoomLiveSerializer(serializers.ModelSerializer):
     matiere_nom = serializers.CharField(source='matiere.nom', read_only=True)
