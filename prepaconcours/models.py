@@ -1443,6 +1443,7 @@ class LeconFP(models.Model):
     nom = models.CharField(max_length=200, help_text="Nom de la leçon")
     description = models.TextField(null=True, blank=True)
     contenu = models.TextField(null=True, blank=True, help_text="Contenu pédagogique de la leçon")
+    image_base64 = models.TextField(null=True, blank=True, help_text="Image en base64")
     icone = models.CharField(max_length=50, null=True, blank=True)
     couleur = models.CharField(max_length=7, default='#0984e3')
     

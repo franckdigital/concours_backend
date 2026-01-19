@@ -6009,17 +6009,23 @@ class LeconFPViewSet(viewsets.ModelViewSet):
     def start_quiz(self, request, pk=None):
         """Démarre un quiz pour cette leçon"""
         lecon = self.get_object()
+        nb_questions = request.data.get('nb_questions', 10)
+        
+        # Récupérer les questions et limiter au nombre demandé
+        all_questions = list(lecon.questions_fp.filter(active=True).order_by('?'))
+        questions = all_questions[:nb_questions]
+        
         session = SessionQuizFP.objects.create(
             utilisateur=request.user,
             lecon=lecon,
-            nombre_total_questions=lecon.questions_fp.filter(active=True).count()
+            nombre_total_questions=len(questions)
         )
-        questions = lecon.questions_fp.filter(active=True).order_by('ordre', 'id')
+        
         return Response({
             'session_id': session.id,
             'lecon': LeconFPSerializer(lecon).data,
             'questions': QuestionFPSerializer(questions, many=True).data,
-            'total_questions': questions.count()
+            'total_questions': len(questions)
         })
 
 
