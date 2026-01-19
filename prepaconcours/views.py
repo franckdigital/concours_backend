@@ -4202,6 +4202,7 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
                     'type_question': question.type_question,
                     'choix': choix,
                     'bonne_reponse': question.bonne_reponse,
+                    'reponse_attendue': question.reponse_attendue,
                     'image_base64': question.image_base64,
                     'explication': question.explication
                 })
@@ -4237,12 +4238,44 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
             try:
                 question = QuestionExamen.objects.get(id=question_id)
                 est_correct = False
+                bonne_reponse_affichee = question.bonne_reponse  # Par défaut pour QCM
                 
                 if reponse_choisie and reponse_choisie.strip():
-                    # Comparer avec la bonne réponse (normaliser pour comparaison)
-                    reponse_normalisee = reponse_choisie.strip().upper()
-                    bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
-                    est_correct = bonne_reponse_normalisee == reponse_normalisee
+                    reponse_normalisee = reponse_choisie.strip()
+                    
+                    if question.type_question in ['choix_unique', 'choix_multiple']:
+                        # QCM: comparer avec bonne_reponse (A, B, C, D)
+                        bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
+                        est_correct = bonne_reponse_normalisee == reponse_normalisee.upper()
+                        
+                    elif question.type_question == 'vrai_faux':
+                        # Vrai/Faux: comparer avec bonne_reponse (VRAI/FAUX)
+                        bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
+                        est_correct = bonne_reponse_normalisee == reponse_normalisee.upper()
+                        
+                    elif question.type_question in ['texte_court', 'texte_long']:
+                        # Texte: comparer avec reponse_attendue
+                        reponse_attendue = (question.reponse_attendue or '').strip()
+                        bonne_reponse_affichee = reponse_attendue  # Afficher la vraie réponse attendue
+                        
+                        correction_mode = getattr(question, 'correction_mode', 'mot_cle')
+                        
+                        if correction_mode == 'exacte':
+                            # Correspondance exacte (insensible à la casse)
+                            est_correct = reponse_normalisee.lower() == reponse_attendue.lower()
+                        else:
+                            # Mode mot_cle par défaut: vérifie si les mots-clés sont présents
+                            # reponse_attendue peut contenir plusieurs mots-clés séparés par des virgules
+                            mots_cles = [m.strip().lower() for m in reponse_attendue.split(',') if m.strip()]
+                            reponse_lower = reponse_normalisee.lower()
+                            
+                            if mots_cles:
+                                # La réponse est correcte si elle contient au moins un mot-clé
+                                est_correct = any(mot_cle in reponse_lower for mot_cle in mots_cles)
+                    else:
+                        # Type inconnu: comparaison simple
+                        bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
+                        est_correct = bonne_reponse_normalisee == reponse_normalisee.upper()
                 
                 # Sauvegarder ou mettre à jour la réponse avec update_or_create (optimisé)
                 from .models import ReponseComposition
@@ -4259,7 +4292,7 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
                 return Response({
                     'success': True,
                     'est_correct': est_correct,
-                    'bonne_reponse': question.bonne_reponse,
+                    'bonne_reponse': bonne_reponse_affichee,
                     'explication': getattr(question, 'explication', None)
                 })
                 
