@@ -4202,7 +4202,8 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
                     'type_question': question.type_question,
                     'choix': choix,
                     'bonne_reponse': question.bonne_reponse,
-                    'image_base64': question.image_base64
+                    'image_base64': question.image_base64,
+                    'explication': question.explication
                 })
             
             return Response(questions_data)
