@@ -4227,7 +4227,7 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
             session = SessionComposition.objects.get(id=pk, utilisateur=request.user)
             
             question_id = request.data.get('question_id')
-            reponse_choisie = request.data.get('reponse_choisie', '')
+            reponse_choisie = request.data.get('reponse_choisie') or request.data.get('reponse_donnee', '')
             temps_reponse = request.data.get('temps_reponse', 0)
             
             if not question_id:
@@ -4239,8 +4239,10 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
                 est_correct = False
                 
                 if reponse_choisie and reponse_choisie.strip():
-                    # Comparer avec la bonne réponse (A, B, C, D)
-                    est_correct = question.bonne_reponse == reponse_choisie.upper()
+                    # Comparer avec la bonne réponse (normaliser pour comparaison)
+                    reponse_normalisee = reponse_choisie.strip().upper()
+                    bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
+                    est_correct = bonne_reponse_normalisee == reponse_normalisee
                 
                 # Sauvegarder ou mettre à jour la réponse avec update_or_create (optimisé)
                 from .models import ReponseComposition
