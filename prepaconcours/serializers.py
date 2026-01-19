@@ -805,7 +805,7 @@ class LeconFPSerializer(serializers.ModelSerializer):
         model = LeconFP
         fields = [
             'id', 'domaine', 'domaine_nom', 'nom', 'description', 'contenu',
-            'image_base64', 'icone', 'couleur', 'ordre', 'active', 'date_creation',
+            'icone', 'couleur', 'ordre', 'active', 'date_creation',
             'nb_questions', 'full_path'
         ]
     
