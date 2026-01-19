@@ -6,7 +6,10 @@ from .models import (
     Evaluation, ExamenNational, SessionExamen, ParticipationExamen,
     QuestionExamen, SessionComposition, ReponseComposition,
     Plan, Abonnement, Transaction, QuotaUtilisation,
-    Categorie, SousCategorie, Domaine
+    Categorie, SousCategorie, Domaine,
+    # Fonction Publique
+    ConcoursFP, MatiereFP, CategorieFP, SousCategorieFP, DomaineFP, LeconFP, QuestionFP,
+    SessionQuizFP, ReponseFP
 )
 
 class CycleSerializer(serializers.ModelSerializer):
@@ -766,4 +769,230 @@ class StatutAbonnementSerializer(serializers.Serializer):
     message_quota = serializers.CharField()
     questions_utilisees_aujourdhui = serializers.IntegerField()
     questions_restantes_aujourdhui = serializers.IntegerField(allow_null=True)
+
+
+# ============================================================================
+# FONCTION PUBLIQUE - Serializers
+# ============================================================================
+
+class QuestionFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les questions Fonction Publique"""
+    lecon_nom = serializers.CharField(source='lecon.nom', read_only=True)
+    full_path = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = QuestionFP
+        fields = [
+            'id', 'lecon', 'lecon_nom', 'texte', 'type_question', 'difficulte',
+            'choix_a', 'choix_b', 'choix_c', 'choix_d',
+            'bonne_reponse', 'reponse_attendue', 'explication', 'image_base64',
+            'points', 'temps_limite_secondes', 'ordre', 'active',
+            'date_creation', 'full_path'
+        ]
+        read_only_fields = ('date_creation', 'date_modification')
+    
+    def get_full_path(self, obj):
+        return obj.get_full_path()
+
+
+class LeconFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les leçons Fonction Publique"""
+    domaine_nom = serializers.CharField(source='domaine.nom', read_only=True)
+    nb_questions = serializers.SerializerMethodField()
+    full_path = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = LeconFP
+        fields = [
+            'id', 'domaine', 'domaine_nom', 'nom', 'description', 'contenu',
+            'icone', 'couleur', 'ordre', 'active', 'date_creation',
+            'nb_questions', 'full_path'
+        ]
+    
+    def get_nb_questions(self, obj):
+        return obj.questions_fp.filter(active=True).count()
+    
+    def get_full_path(self, obj):
+        return obj.get_full_path()
+
+
+class LeconFPDetailSerializer(LeconFPSerializer):
+    """Serializer détaillé avec les questions"""
+    questions = QuestionFPSerializer(source='questions_fp', many=True, read_only=True)
+    
+    class Meta(LeconFPSerializer.Meta):
+        fields = LeconFPSerializer.Meta.fields + ['questions']
+
+
+class DomaineFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les domaines Fonction Publique"""
+    sous_categorie_nom = serializers.CharField(source='sous_categorie.nom', read_only=True)
+    nb_lecons = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = DomaineFP
+        fields = [
+            'id', 'sous_categorie', 'sous_categorie_nom', 'nom', 'description',
+            'icone', 'couleur', 'ordre', 'active', 'date_creation', 'nb_lecons'
+        ]
+    
+    def get_nb_lecons(self, obj):
+        return obj.lecons_fp.filter(active=True).count()
+
+
+class DomaineFPDetailSerializer(DomaineFPSerializer):
+    """Serializer détaillé avec les leçons"""
+    lecons = LeconFPSerializer(source='lecons_fp', many=True, read_only=True)
+    
+    class Meta(DomaineFPSerializer.Meta):
+        fields = DomaineFPSerializer.Meta.fields + ['lecons']
+
+
+class SousCategorieFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les sous-catégories Fonction Publique"""
+    categorie_nom = serializers.CharField(source='categorie.nom', read_only=True)
+    nb_domaines = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = SousCategorieFP
+        fields = [
+            'id', 'categorie', 'categorie_nom', 'nom', 'description',
+            'icone', 'couleur', 'ordre', 'active', 'date_creation', 'nb_domaines'
+        ]
+    
+    def get_nb_domaines(self, obj):
+        return obj.domaines_fp.filter(active=True).count()
+
+
+class SousCategorieFPDetailSerializer(SousCategorieFPSerializer):
+    """Serializer détaillé avec les domaines"""
+    domaines = DomaineFPSerializer(source='domaines_fp', many=True, read_only=True)
+    
+    class Meta(SousCategorieFPSerializer.Meta):
+        fields = SousCategorieFPSerializer.Meta.fields + ['domaines']
+
+
+class CategorieFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les catégories Fonction Publique"""
+    matiere_nom = serializers.CharField(source='matiere.nom', read_only=True)
+    nb_sous_categories = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = CategorieFP
+        fields = [
+            'id', 'matiere', 'matiere_nom', 'nom', 'description',
+            'icone', 'couleur', 'ordre', 'active', 'date_creation', 'nb_sous_categories'
+        ]
+    
+    def get_nb_sous_categories(self, obj):
+        return obj.sous_categories_fp.filter(active=True).count()
+
+
+class CategorieFPDetailSerializer(CategorieFPSerializer):
+    """Serializer détaillé avec les sous-catégories"""
+    sous_categories = SousCategorieFPSerializer(source='sous_categories_fp', many=True, read_only=True)
+    
+    class Meta(CategorieFPSerializer.Meta):
+        fields = CategorieFPSerializer.Meta.fields + ['sous_categories']
+
+
+class MatiereFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les matières Fonction Publique"""
+    concours_nom = serializers.CharField(source='concours.nom', read_only=True)
+    nb_categories = serializers.SerializerMethodField()
+    nb_questions = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = MatiereFP
+        fields = [
+            'id', 'concours', 'concours_nom', 'nom', 'code', 'description',
+            'icone', 'couleur', 'coefficient', 'duree_epreuve_minutes',
+            'ordre', 'active', 'date_creation', 'nb_categories', 'nb_questions'
+        ]
+    
+    def get_nb_categories(self, obj):
+        return obj.categories_fp.filter(active=True).count()
+    
+    def get_nb_questions(self, obj):
+        return QuestionFP.objects.filter(
+            lecon__domaine__sous_categorie__categorie__matiere=obj,
+            active=True
+        ).count()
+
+
+class MatiereFPDetailSerializer(MatiereFPSerializer):
+    """Serializer détaillé avec les catégories"""
+    categories = CategorieFPSerializer(source='categories_fp', many=True, read_only=True)
+    
+    class Meta(MatiereFPSerializer.Meta):
+        fields = MatiereFPSerializer.Meta.fields + ['categories']
+
+
+class ConcoursFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les concours Fonction Publique"""
+    nb_matieres = serializers.SerializerMethodField()
+    nb_questions = serializers.SerializerMethodField()
+    stats = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = ConcoursFP
+        fields = [
+            'id', 'nom', 'code', 'description', 'icone', 'couleur',
+            'ordre', 'active', 'date_creation', 'nb_matieres', 'nb_questions', 'stats'
+        ]
+    
+    def get_nb_matieres(self, obj):
+        return obj.matieres_fp.filter(active=True).count()
+    
+    def get_nb_questions(self, obj):
+        return QuestionFP.objects.filter(
+            lecon__domaine__sous_categorie__categorie__matiere__concours=obj,
+            active=True
+        ).count()
+    
+    def get_stats(self, obj):
+        return obj.get_stats()
+
+
+class ConcoursFPDetailSerializer(ConcoursFPSerializer):
+    """Serializer détaillé avec les matières"""
+    matieres = MatiereFPSerializer(source='matieres_fp', many=True, read_only=True)
+    
+    class Meta(ConcoursFPSerializer.Meta):
+        fields = ConcoursFPSerializer.Meta.fields + ['matieres']
+
+
+# Session et Réponses FP
+class ReponseFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les réponses FP"""
+    question_texte = serializers.CharField(source='question.texte', read_only=True)
+    
+    class Meta:
+        model = ReponseFP
+        fields = [
+            'id', 'session', 'question', 'question_texte',
+            'reponse_donnee', 'est_correcte', 'temps_reponse', 'date_reponse'
+        ]
+
+
+class SessionQuizFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les sessions de quiz FP"""
+    utilisateur_nom = serializers.CharField(source='utilisateur.nom_complet', read_only=True)
+    lecon_nom = serializers.CharField(source='lecon.nom', read_only=True)
+    
+    class Meta:
+        model = SessionQuizFP
+        fields = [
+            'id', 'utilisateur', 'utilisateur_nom', 'lecon', 'lecon_nom',
+            'date_debut', 'date_fin', 'statut',
+            'score', 'nombre_bonnes_reponses', 'nombre_total_questions', 'temps_total_secondes'
+        ]
+
+
+class SessionQuizFPDetailSerializer(SessionQuizFPSerializer):
+    """Serializer détaillé avec les réponses"""
+    reponses = ReponseFPSerializer(source='reponses_fp', many=True, read_only=True)
+    
+    class Meta(SessionQuizFPSerializer.Meta):
+        fields = SessionQuizFPSerializer.Meta.fields + ['reponses']
 

@@ -1283,3 +1283,323 @@ class QuotaUtilisation(models.Model):
         
         return True, f"{plan.questions_par_jour - quota.questions_utilisees} questions restantes"
 
+
+# ============================================================================
+# FONCTION PUBLIQUE - Modèles hiérarchiques
+# Structure: Concours → Matière → Catégorie → SousCategorie → Domaine → Leçon → Question
+# ============================================================================
+
+class ConcoursFP(models.Model):
+    """
+    Concours Fonction Publique (niveau racine)
+    Ex: Concours Fonction Publique, Concours Administrateur Civil, etc.
+    """
+    nom = models.CharField(max_length=200, unique=True, help_text="Nom du concours (ex: Concours Fonction Publique)")
+    code = models.CharField(max_length=50, unique=True, help_text="Code unique (ex: FP2024)")
+    description = models.TextField(null=True, blank=True, help_text="Description du concours")
+    icone = models.CharField(max_length=50, default='briefcase', help_text="Nom de l'icône (Ionicons)")
+    couleur = models.CharField(max_length=7, default='#667eea', help_text="Code couleur hex")
+    
+    ordre = models.PositiveIntegerField(default=0, help_text="Ordre d'affichage")
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        verbose_name = "Concours Fonction Publique"
+        verbose_name_plural = "Concours Fonction Publique"
+    
+    def __str__(self):
+        return self.nom
+    
+    def get_stats(self):
+        """Retourne les statistiques du concours"""
+        total_questions = QuestionFP.objects.filter(
+            lecon__domaine__sous_categorie__categorie__matiere__concours=self,
+            active=True
+        ).count()
+        total_matieres = self.matieres_fp.filter(active=True).count()
+        return {
+            'total_questions': total_questions,
+            'total_matieres': total_matieres
+        }
+
+
+class MatiereFP(models.Model):
+    """
+    Matière Fonction Publique
+    Ex: Culture générale, Droit administratif, Économie
+    """
+    concours = models.ForeignKey(ConcoursFP, on_delete=models.CASCADE, related_name='matieres_fp',
+                                 help_text="Concours parent")
+    nom = models.CharField(max_length=200, help_text="Nom de la matière")
+    code = models.CharField(max_length=50, help_text="Code unique (ex: CG, DA)")
+    description = models.TextField(null=True, blank=True)
+    icone = models.CharField(max_length=50, default='book', help_text="Nom de l'icône")
+    couleur = models.CharField(max_length=7, default='#764ba2', help_text="Code couleur hex")
+    
+    coefficient = models.DecimalField(max_digits=3, decimal_places=1, default=1.0, help_text="Coefficient de la matière")
+    duree_epreuve_minutes = models.PositiveIntegerField(default=60, help_text="Durée de l'épreuve en minutes")
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('concours', 'nom')
+        verbose_name = "Matière FP"
+        verbose_name_plural = "Matières FP"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.concours.nom})"
+
+
+class CategorieFP(models.Model):
+    """
+    Catégorie Fonction Publique
+    Ex: Afrique, Europe, Asie (pour Culture générale)
+    """
+    matiere = models.ForeignKey(MatiereFP, on_delete=models.CASCADE, related_name='categories_fp',
+                                help_text="Matière parente")
+    nom = models.CharField(max_length=200, help_text="Nom de la catégorie")
+    description = models.TextField(null=True, blank=True)
+    icone = models.CharField(max_length=50, null=True, blank=True)
+    couleur = models.CharField(max_length=7, default='#00b894')
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('matiere', 'nom')
+        verbose_name = "Catégorie FP"
+        verbose_name_plural = "Catégories FP"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.matiere.nom})"
+
+
+class SousCategorieFP(models.Model):
+    """
+    Sous-catégorie Fonction Publique
+    Ex: Côte d'Ivoire, Sénégal, Nigeria (pour Afrique)
+    """
+    categorie = models.ForeignKey(CategorieFP, on_delete=models.CASCADE, related_name='sous_categories_fp',
+                                  help_text="Catégorie parente")
+    nom = models.CharField(max_length=200, help_text="Nom de la sous-catégorie")
+    description = models.TextField(null=True, blank=True)
+    icone = models.CharField(max_length=50, null=True, blank=True)
+    couleur = models.CharField(max_length=7, default='#fdcb6e')
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('categorie', 'nom')
+        verbose_name = "Sous-catégorie FP"
+        verbose_name_plural = "Sous-catégories FP"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.categorie.nom})"
+
+
+class DomaineFP(models.Model):
+    """
+    Domaine Fonction Publique
+    Ex: Sport, Politique, Économie (pour Côte d'Ivoire)
+    """
+    sous_categorie = models.ForeignKey(SousCategorieFP, on_delete=models.CASCADE, related_name='domaines_fp',
+                                       help_text="Sous-catégorie parente")
+    nom = models.CharField(max_length=200, help_text="Nom du domaine")
+    description = models.TextField(null=True, blank=True)
+    icone = models.CharField(max_length=50, null=True, blank=True)
+    couleur = models.CharField(max_length=7, default='#e17055')
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('sous_categorie', 'nom')
+        verbose_name = "Domaine FP"
+        verbose_name_plural = "Domaines FP"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.sous_categorie.nom})"
+
+
+class LeconFP(models.Model):
+    """
+    Leçon Fonction Publique
+    Ex: Football, Basketball (pour Sport)
+    """
+    domaine = models.ForeignKey(DomaineFP, on_delete=models.CASCADE, related_name='lecons_fp',
+                                help_text="Domaine parent")
+    nom = models.CharField(max_length=200, help_text="Nom de la leçon")
+    description = models.TextField(null=True, blank=True)
+    contenu = models.TextField(null=True, blank=True, help_text="Contenu pédagogique de la leçon")
+    icone = models.CharField(max_length=50, null=True, blank=True)
+    couleur = models.CharField(max_length=7, default='#0984e3')
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        unique_together = ('domaine', 'nom')
+        verbose_name = "Leçon FP"
+        verbose_name_plural = "Leçons FP"
+    
+    def __str__(self):
+        return f"{self.nom} ({self.domaine.nom})"
+    
+    def get_full_path(self):
+        """Retourne le chemin complet de la hiérarchie"""
+        return (f"{self.domaine.sous_categorie.categorie.matiere.concours.nom} > "
+                f"{self.domaine.sous_categorie.categorie.matiere.nom} > "
+                f"{self.domaine.sous_categorie.categorie.nom} > "
+                f"{self.domaine.sous_categorie.nom} > "
+                f"{self.domaine.nom} > {self.nom}")
+
+
+class QuestionFP(models.Model):
+    """
+    Question Fonction Publique
+    Questions liées à une leçon dans la hiérarchie FP
+    """
+    TYPE_CHOICES = [
+        ('choix_unique', 'Choix unique'),
+        ('choix_multiple', 'Choix multiple'),
+        ('vrai_faux', 'Vrai/Faux'),
+        ('texte_court', 'Texte court'),
+        ('texte_long', 'Texte long'),
+    ]
+    
+    DIFFICULTE_CHOICES = [
+        ('facile', 'Facile'),
+        ('moyen', 'Moyen'),
+        ('difficile', 'Difficile'),
+    ]
+    
+    lecon = models.ForeignKey(LeconFP, on_delete=models.CASCADE, related_name='questions_fp',
+                              help_text="Leçon parente")
+    
+    # Contenu de la question
+    texte = models.TextField(help_text="Énoncé de la question")
+    type_question = models.CharField(max_length=20, choices=TYPE_CHOICES, default='choix_unique')
+    difficulte = models.CharField(max_length=10, choices=DIFFICULTE_CHOICES, default='moyen')
+    
+    # Choix pour QCM
+    choix_a = models.TextField(null=True, blank=True, help_text="Choix A")
+    choix_b = models.TextField(null=True, blank=True, help_text="Choix B")
+    choix_c = models.TextField(null=True, blank=True, help_text="Choix C")
+    choix_d = models.TextField(null=True, blank=True, help_text="Choix D")
+    
+    # Réponses
+    bonne_reponse = models.CharField(max_length=20, null=True, blank=True, 
+                                     help_text="Bonne réponse (A, B, C, D pour QCM; VRAI/FAUX)")
+    reponse_attendue = models.TextField(null=True, blank=True, 
+                                        help_text="Réponse attendue pour questions texte")
+    
+    # Explication et média
+    explication = models.TextField(null=True, blank=True, help_text="Explication de la réponse")
+    image_base64 = models.TextField(null=True, blank=True, help_text="Image en base64")
+    
+    # Métadonnées
+    points = models.DecimalField(max_digits=4, decimal_places=2, default=1.0, help_text="Points pour cette question")
+    temps_limite_secondes = models.PositiveIntegerField(default=60, help_text="Temps limite en secondes")
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    date_modification = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['ordre', 'id']
+        verbose_name = "Question FP"
+        verbose_name_plural = "Questions FP"
+    
+    def __str__(self):
+        return f"Q{self.id}: {self.texte[:50]}... ({self.lecon.nom})"
+    
+    def get_full_path(self):
+        """Retourne le chemin complet"""
+        return self.lecon.get_full_path()
+    
+    def verifier_reponse(self, reponse_utilisateur):
+        """Vérifie si la réponse est correcte"""
+        if not reponse_utilisateur:
+            return False
+            
+        reponse = reponse_utilisateur.strip().upper()
+        
+        if self.type_question in ['choix_unique', 'choix_multiple']:
+            return self.bonne_reponse and self.bonne_reponse.upper() == reponse
+        
+        elif self.type_question == 'vrai_faux':
+            return self.bonne_reponse and self.bonne_reponse.upper() == reponse
+        
+        elif self.type_question in ['texte_court', 'texte_long']:
+            if self.reponse_attendue:
+                mots_cles = [m.strip().lower() for m in self.reponse_attendue.split(',')]
+                reponse_lower = reponse_utilisateur.lower()
+                return any(mot in reponse_lower for mot in mots_cles if mot)
+        
+        return False
+
+
+# Session de quiz Fonction Publique
+class SessionQuizFP(models.Model):
+    """Session de quiz pour Fonction Publique"""
+    STATUT_CHOICES = [
+        ('en_cours', 'En cours'),
+        ('terminee', 'Terminée'),
+        ('abandonnee', 'Abandonnée'),
+    ]
+    
+    utilisateur = models.ForeignKey(Utilisateur, on_delete=models.CASCADE, related_name='sessions_quiz_fp')
+    lecon = models.ForeignKey(LeconFP, on_delete=models.CASCADE, related_name='sessions_quiz')
+    
+    date_debut = models.DateTimeField(default=timezone.now)
+    date_fin = models.DateTimeField(null=True, blank=True)
+    statut = models.CharField(max_length=20, choices=STATUT_CHOICES, default='en_cours')
+    
+    score = models.DecimalField(max_digits=5, decimal_places=2, null=True, blank=True)
+    nombre_bonnes_reponses = models.PositiveIntegerField(default=0)
+    nombre_total_questions = models.PositiveIntegerField(default=0)
+    temps_total_secondes = models.PositiveIntegerField(default=0)
+    
+    class Meta:
+        ordering = ['-date_debut']
+        verbose_name = "Session Quiz FP"
+        verbose_name_plural = "Sessions Quiz FP"
+    
+    def __str__(self):
+        return f"{self.utilisateur.nom_complet} - {self.lecon.nom} ({self.statut})"
+
+
+class ReponseFP(models.Model):
+    """Réponse utilisateur pour une question FP"""
+    session = models.ForeignKey(SessionQuizFP, on_delete=models.CASCADE, related_name='reponses_fp')
+    question = models.ForeignKey(QuestionFP, on_delete=models.CASCADE, related_name='reponses')
+    
+    reponse_donnee = models.TextField(null=True, blank=True)
+    est_correcte = models.BooleanField(default=False)
+    temps_reponse = models.PositiveIntegerField(default=0, help_text="Temps de réponse en secondes")
+    
+    date_reponse = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        unique_together = ('session', 'question')
+        verbose_name = "Réponse FP"
+        verbose_name_plural = "Réponses FP"
+    
+    def __str__(self):
+        return f"Réponse Q{self.question.id} - {'✓' if self.est_correcte else '✗'}"
+

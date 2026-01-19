@@ -5849,3 +5849,269 @@ def debug_second_tour(request):
             'error': str(e)
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
+
+# ============================================================================
+# FONCTION PUBLIQUE - ViewSets
+# ============================================================================
+
+from .models import ConcoursFP, MatiereFP, CategorieFP, SousCategorieFP, DomaineFP, LeconFP, QuestionFP, SessionQuizFP, ReponseFP
+from .serializers import (
+    ConcoursFPSerializer, ConcoursFPDetailSerializer,
+    MatiereFPSerializer, MatiereFPDetailSerializer,
+    CategorieFPSerializer, CategorieFPDetailSerializer,
+    SousCategorieFPSerializer, SousCategorieFPDetailSerializer,
+    DomaineFPSerializer, DomaineFPDetailSerializer,
+    LeconFPSerializer, LeconFPDetailSerializer,
+    QuestionFPSerializer,
+    SessionQuizFPSerializer, SessionQuizFPDetailSerializer,
+    ReponseFPSerializer
+)
+
+
+class ConcoursFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Concours Fonction Publique"""
+    queryset = ConcoursFP.objects.filter(active=True)
+    serializer_class = ConcoursFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        if self.request.user.is_staff:
+            return ConcoursFP.objects.all()
+        return ConcoursFP.objects.filter(active=True)
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return ConcoursFPDetailSerializer
+        return ConcoursFPSerializer
+    
+    @action(detail=True, methods=['get'])
+    def matieres(self, request, pk=None):
+        """Liste des matières d'un concours"""
+        concours = self.get_object()
+        matieres = concours.matieres_fp.filter(active=True)
+        serializer = MatiereFPSerializer(matieres, many=True)
+        return Response(serializer.data)
+
+
+class MatiereFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Matières Fonction Publique"""
+    queryset = MatiereFP.objects.all()
+    serializer_class = MatiereFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = MatiereFP.objects.all()
+        concours_id = self.request.query_params.get('concours')
+        if concours_id:
+            queryset = queryset.filter(concours_id=concours_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return MatiereFPDetailSerializer
+        return MatiereFPSerializer
+
+
+class CategorieFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Catégories Fonction Publique"""
+    queryset = CategorieFP.objects.all()
+    serializer_class = CategorieFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = CategorieFP.objects.all()
+        matiere_id = self.request.query_params.get('matiere')
+        if matiere_id:
+            queryset = queryset.filter(matiere_id=matiere_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return CategorieFPDetailSerializer
+        return CategorieFPSerializer
+
+
+class SousCategorieFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Sous-Catégories Fonction Publique"""
+    queryset = SousCategorieFP.objects.all()
+    serializer_class = SousCategorieFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = SousCategorieFP.objects.all()
+        categorie_id = self.request.query_params.get('categorie')
+        if categorie_id:
+            queryset = queryset.filter(categorie_id=categorie_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return SousCategorieFPDetailSerializer
+        return SousCategorieFPSerializer
+
+
+class DomaineFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Domaines Fonction Publique"""
+    queryset = DomaineFP.objects.all()
+    serializer_class = DomaineFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = DomaineFP.objects.all()
+        sous_categorie_id = self.request.query_params.get('sous_categorie')
+        if sous_categorie_id:
+            queryset = queryset.filter(sous_categorie_id=sous_categorie_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return DomaineFPDetailSerializer
+        return DomaineFPSerializer
+
+
+class LeconFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Leçons Fonction Publique"""
+    queryset = LeconFP.objects.all()
+    serializer_class = LeconFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = LeconFP.objects.all()
+        domaine_id = self.request.query_params.get('domaine')
+        if domaine_id:
+            queryset = queryset.filter(domaine_id=domaine_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return LeconFPDetailSerializer
+        return LeconFPSerializer
+    
+    @action(detail=True, methods=['get'])
+    def questions(self, request, pk=None):
+        """Liste des questions d'une leçon"""
+        lecon = self.get_object()
+        questions = lecon.questions_fp.filter(active=True)
+        serializer = QuestionFPSerializer(questions, many=True)
+        return Response(serializer.data)
+    
+    @action(detail=True, methods=['post'])
+    def start_quiz(self, request, pk=None):
+        """Démarre un quiz pour cette leçon"""
+        lecon = self.get_object()
+        session = SessionQuizFP.objects.create(
+            utilisateur=request.user,
+            lecon=lecon,
+            nombre_total_questions=lecon.questions_fp.filter(active=True).count()
+        )
+        questions = lecon.questions_fp.filter(active=True).order_by('ordre', 'id')
+        return Response({
+            'session_id': session.id,
+            'lecon': LeconFPSerializer(lecon).data,
+            'questions': QuestionFPSerializer(questions, many=True).data,
+            'total_questions': questions.count()
+        })
+
+
+class QuestionFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Questions Fonction Publique"""
+    queryset = QuestionFP.objects.all()
+    serializer_class = QuestionFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = QuestionFP.objects.all()
+        lecon_id = self.request.query_params.get('lecon')
+        domaine_id = self.request.query_params.get('domaine')
+        matiere_id = self.request.query_params.get('matiere')
+        concours_id = self.request.query_params.get('concours')
+        
+        if lecon_id:
+            queryset = queryset.filter(lecon_id=lecon_id)
+        if domaine_id:
+            queryset = queryset.filter(lecon__domaine_id=domaine_id)
+        if matiere_id:
+            queryset = queryset.filter(lecon__domaine__sous_categorie__categorie__matiere_id=matiere_id)
+        if concours_id:
+            queryset = queryset.filter(lecon__domaine__sous_categorie__categorie__matiere__concours_id=concours_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+
+
+class SessionQuizFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les Sessions de Quiz Fonction Publique"""
+    serializer_class = SessionQuizFPSerializer
+    permission_classes = [permissions.IsAuthenticated]
+    
+    def get_queryset(self):
+        return SessionQuizFP.objects.filter(utilisateur=self.request.user)
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return SessionQuizFPDetailSerializer
+        return SessionQuizFPSerializer
+    
+    @action(detail=True, methods=['post'])
+    def submit_answer(self, request, pk=None):
+        """Soumettre une réponse"""
+        session = self.get_object()
+        question_id = request.data.get('question_id')
+        reponse_donnee = request.data.get('reponse_donnee', '')
+        temps_reponse = request.data.get('temps_reponse', 0)
+        
+        try:
+            question = QuestionFP.objects.get(id=question_id)
+            est_correcte = question.verifier_reponse(reponse_donnee)
+            
+            ReponseFP.objects.update_or_create(
+                session=session,
+                question=question,
+                defaults={
+                    'reponse_donnee': reponse_donnee,
+                    'est_correcte': est_correcte,
+                    'temps_reponse': temps_reponse
+                }
+            )
+            
+            return Response({
+                'success': True,
+                'est_correcte': est_correcte,
+                'bonne_reponse': question.reponse_attendue if question.type_question in ['texte_court', 'texte_long'] else question.bonne_reponse,
+                'explication': question.explication
+            })
+        except QuestionFP.DoesNotExist:
+            return Response({'error': 'Question non trouvée'}, status=404)
+    
+    @action(detail=True, methods=['post'])
+    def finish(self, request, pk=None):
+        """Terminer le quiz"""
+        session = self.get_object()
+        reponses = session.reponses_fp.all()
+        bonnes_reponses = reponses.filter(est_correcte=True).count()
+        total = reponses.count()
+        
+        session.statut = 'terminee'
+        session.nombre_bonnes_reponses = bonnes_reponses
+        session.score = (bonnes_reponses / total * 100) if total > 0 else 0
+        session.date_fin = timezone.now()
+        session.temps_total_secondes = sum(r.temps_reponse for r in reponses)
+        session.save()
+        
+        return Response({
+            'success': True,
+            'score': session.score,
+            'bonnes_reponses': bonnes_reponses,
+            'total_questions': total
+        })
+

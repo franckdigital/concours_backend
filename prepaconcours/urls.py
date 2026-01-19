@@ -29,7 +29,10 @@ from .views import (
     check_questions_disponibles, debug_second_tour,
     # ViewSets pour les abonnements et paiements
     PlanViewSet, AbonnementViewSet, TransactionViewSet, PaiementViewSet,
-    cinetpay_webhook, cinetpay_retour
+    cinetpay_webhook, cinetpay_retour,
+    # ViewSets pour Fonction Publique
+    ConcoursFPViewSet, MatiereFPViewSet, CategorieFPViewSet, SousCategorieFPViewSet,
+    DomaineFPViewSet, LeconFPViewSet, QuestionFPViewSet, SessionQuizFPViewSet
 )
 from .views_auth import login_view, profile_view
 # Import des vues IA
@@ -84,6 +87,16 @@ router.register(r'plans', PlanViewSet, basename='plans')
 router.register(r'abonnements', AbonnementViewSet, basename='abonnements')
 router.register(r'transactions', TransactionViewSet, basename='transactions')
 router.register(r'paiement', PaiementViewSet, basename='paiement')
+
+# Routes pour Fonction Publique
+router.register(r'fp/concours', ConcoursFPViewSet, basename='concours_fp')
+router.register(r'fp/matieres', MatiereFPViewSet, basename='matieres_fp')
+router.register(r'fp/categories', CategorieFPViewSet, basename='categories_fp')
+router.register(r'fp/sous-categories', SousCategorieFPViewSet, basename='sous_categories_fp')
+router.register(r'fp/domaines', DomaineFPViewSet, basename='domaines_fp')
+router.register(r'fp/lecons', LeconFPViewSet, basename='lecons_fp')
+router.register(r'fp/questions', QuestionFPViewSet, basename='questions_fp')
+router.register(r'fp/sessions', SessionQuizFPViewSet, basename='sessions_fp')
 
 urlpatterns = [
     path('', include(router.urls)),
