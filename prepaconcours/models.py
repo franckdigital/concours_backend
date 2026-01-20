@@ -1604,3 +1604,76 @@ class ReponseFP(models.Model):
     def __str__(self):
         return f"Réponse Q{self.question.id} - {'✓' if self.est_correcte else '✗'}"
 
+
+# ==================== COURS FONCTION PUBLIQUE (PDF/VIDEO) ====================
+
+class MatiereCoursFP(models.Model):
+    """
+    Matière pour les cours Fonction Publique (PDF/Video)
+    Ex: Droit Administratif, Culture Générale, etc.
+    """
+    nom = models.CharField(max_length=200, help_text="Nom de la matière")
+    description = models.TextField(null=True, blank=True)
+    icone = models.CharField(max_length=50, default='book', help_text="Nom de l'icône Ionicons")
+    couleur = models.CharField(max_length=7, default='#27ae60', help_text="Couleur en hex")
+    
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    date_creation = models.DateTimeField(default=timezone.now)
+    
+    class Meta:
+        ordering = ['ordre', 'nom']
+        verbose_name = "Matière Cours FP"
+        verbose_name_plural = "Matières Cours FP"
+    
+    def __str__(self):
+        return self.nom
+    
+    def get_nb_lecons(self):
+        """Retourne le nombre de leçons actives"""
+        return self.lecons_cours_fp.filter(active=True).count()
+
+
+class LeconCoursFP(models.Model):
+    """
+    Leçon de cours Fonction Publique avec support PDF et vidéo
+    """
+    matiere = models.ForeignKey(MatiereCoursFP, on_delete=models.CASCADE, 
+                                related_name='lecons_cours_fp', help_text="Matière parente")
+    
+    titre = models.CharField(max_length=300, help_text="Titre de la leçon")
+    description = models.TextField(null=True, blank=True, help_text="Description de la leçon")
+    
+    # Contenu PDF
+    pdf_url = models.URLField(null=True, blank=True, help_text="URL du fichier PDF")
+    pdf_base64 = models.TextField(null=True, blank=True, help_text="PDF encodé en base64")
+    
+    # Contenu Vidéo
+    video_url = models.URLField(null=True, blank=True, help_text="URL de la vidéo (YouTube, Vimeo, etc.)")
+    video_embed_url = models.URLField(null=True, blank=True, help_text="URL d'intégration de la vidéo")
+    duree_video_minutes = models.PositiveIntegerField(null=True, blank=True, help_text="Durée de la vidéo en minutes")
+    
+    # Métadonnées
+    icone = models.CharField(max_length=50, default='document-text', help_text="Nom de l'icône Ionicons")
+    ordre = models.PositiveIntegerField(default=0)
+    active = models.BooleanField(default=True)
+    gratuit = models.BooleanField(default=False, help_text="Leçon accessible gratuitement")
+    date_creation = models.DateTimeField(default=timezone.now)
+    date_modification = models.DateTimeField(auto_now=True)
+    
+    class Meta:
+        ordering = ['ordre', 'titre']
+        verbose_name = "Leçon Cours FP"
+        verbose_name_plural = "Leçons Cours FP"
+    
+    def __str__(self):
+        return f"{self.titre} ({self.matiere.nom})"
+    
+    def has_pdf(self):
+        """Vérifie si la leçon a un PDF"""
+        return bool(self.pdf_url or self.pdf_base64)
+    
+    def has_video(self):
+        """Vérifie si la leçon a une vidéo"""
+        return bool(self.video_url or self.video_embed_url)
+

@@ -9,7 +9,9 @@ from .models import (
     Categorie, SousCategorie, Domaine,
     # Fonction Publique
     ConcoursFP, MatiereFP, CategorieFP, SousCategorieFP, DomaineFP, LeconFP, QuestionFP,
-    SessionQuizFP, ReponseFP
+    SessionQuizFP, ReponseFP,
+    # Cours Fonction Publique (PDF/Video)
+    MatiereCoursFP, LeconCoursFP
 )
 
 class CycleSerializer(serializers.ModelSerializer):
@@ -995,4 +997,51 @@ class SessionQuizFPDetailSerializer(SessionQuizFPSerializer):
     
     class Meta(SessionQuizFPSerializer.Meta):
         fields = SessionQuizFPSerializer.Meta.fields + ['reponses']
+
+
+# ==================== COURS FONCTION PUBLIQUE (PDF/VIDEO) ====================
+
+class LeconCoursFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les leçons de cours FP"""
+    matiere_nom = serializers.CharField(source='matiere.nom', read_only=True)
+    has_pdf = serializers.SerializerMethodField()
+    has_video = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = LeconCoursFP
+        fields = [
+            'id', 'matiere', 'matiere_nom', 'titre', 'description',
+            'pdf_url', 'pdf_base64', 'video_url', 'video_embed_url', 
+            'duree_video_minutes', 'icone', 'ordre', 'active', 'gratuit',
+            'date_creation', 'date_modification', 'has_pdf', 'has_video'
+        ]
+    
+    def get_has_pdf(self, obj):
+        return obj.has_pdf()
+    
+    def get_has_video(self, obj):
+        return obj.has_video()
+
+
+class MatiereCoursFPSerializer(serializers.ModelSerializer):
+    """Serializer pour les matières de cours FP"""
+    nb_lecons = serializers.SerializerMethodField()
+    
+    class Meta:
+        model = MatiereCoursFP
+        fields = [
+            'id', 'nom', 'description', 'icone', 'couleur',
+            'ordre', 'active', 'date_creation', 'nb_lecons'
+        ]
+    
+    def get_nb_lecons(self, obj):
+        return obj.get_nb_lecons()
+
+
+class MatiereCoursFPDetailSerializer(MatiereCoursFPSerializer):
+    """Serializer détaillé avec les leçons"""
+    lecons = LeconCoursFPSerializer(source='lecons_cours_fp', many=True, read_only=True)
+    
+    class Meta(MatiereCoursFPSerializer.Meta):
+        fields = MatiereCoursFPSerializer.Meta.fields + ['lecons']
 

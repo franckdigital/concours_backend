@@ -32,7 +32,9 @@ from .views import (
     cinetpay_webhook, cinetpay_retour,
     # ViewSets pour Fonction Publique
     ConcoursFPViewSet, MatiereFPViewSet, CategorieFPViewSet, SousCategorieFPViewSet,
-    DomaineFPViewSet, LeconFPViewSet, QuestionFPViewSet, SessionQuizFPViewSet
+    DomaineFPViewSet, LeconFPViewSet, QuestionFPViewSet, SessionQuizFPViewSet,
+    # Cours Fonction Publique (PDF/Video)
+    MatiereCoursFPViewSet, LeconCoursFPViewSet
 )
 from .views_auth import login_view, profile_view
 # Import des vues IA
@@ -97,6 +99,10 @@ router.register(r'fp/domaines', DomaineFPViewSet, basename='domaines_fp')
 router.register(r'fp/lecons', LeconFPViewSet, basename='lecons_fp')
 router.register(r'fp/questions', QuestionFPViewSet, basename='questions_fp')
 router.register(r'fp/sessions', SessionQuizFPViewSet, basename='sessions_fp')
+
+# Routes pour les Cours Fonction Publique (PDF/Video)
+router.register(r'fp/cours/matieres', MatiereCoursFPViewSet, basename='matieres_cours_fp')
+router.register(r'fp/cours/lecons', LeconCoursFPViewSet, basename='lecons_cours_fp')
 
 urlpatterns = [
     path('', include(router.urls)),

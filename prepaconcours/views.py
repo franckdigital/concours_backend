@@ -29,7 +29,9 @@ from .models import (
     Lecon, ContenuPedagogique, SessionZoomLive,
     Evaluation, ExamenNational, SessionExamen, ParticipationExamen,
     QuestionExamen, SessionComposition, ReponseComposition,
-    Categorie, SousCategorie, Domaine
+    Categorie, SousCategorie, Domaine,
+    # Cours Fonction Publique
+    MatiereCoursFP, LeconCoursFP
 )
 from .serializers import (
     CycleSerializer, MatiereSerializer, UtilisateurSerializer,
@@ -39,7 +41,9 @@ from .serializers import (
     EvaluationSerializer, ExamenNationalSerializer, ClassementExamenSerializer,
     SessionExamenSerializer, ParticipationExamenSerializer, QuestionExamenSerializer, QuestionExamenDetailSerializer, QuestionExamenPublicSerializer,
     SessionCompositionSerializer, ReponseCompositionSerializer,
-    CategorieSerializer, SousCategorieSerializer, DomaineSerializer
+    CategorieSerializer, SousCategorieSerializer, DomaineSerializer,
+    # Cours Fonction Publique
+    MatiereCoursFPSerializer, MatiereCoursFPDetailSerializer, LeconCoursFPSerializer
 )
 
 from rest_framework.permissions import AllowAny, IsAdminUser
@@ -6130,4 +6134,48 @@ class SessionQuizFPViewSet(viewsets.ModelViewSet):
             'bonnes_reponses': bonnes_reponses,
             'total_questions': total
         })
+
+
+# ==================== COURS FONCTION PUBLIQUE (PDF/VIDEO) ====================
+
+class MatiereCoursFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les matières de cours Fonction Publique"""
+    queryset = MatiereCoursFP.objects.all()
+    serializer_class = MatiereCoursFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = MatiereCoursFP.objects.all()
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
+    
+    def get_serializer_class(self):
+        if self.action == 'retrieve':
+            return MatiereCoursFPDetailSerializer
+        return MatiereCoursFPSerializer
+    
+    @action(detail=True, methods=['get'])
+    def lecons(self, request, pk=None):
+        """Liste des leçons d'une matière"""
+        matiere = self.get_object()
+        lecons = matiere.lecons_cours_fp.filter(active=True)
+        serializer = LeconCoursFPSerializer(lecons, many=True)
+        return Response(serializer.data)
+
+
+class LeconCoursFPViewSet(viewsets.ModelViewSet):
+    """ViewSet pour les leçons de cours Fonction Publique"""
+    queryset = LeconCoursFP.objects.all()
+    serializer_class = LeconCoursFPSerializer
+    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    
+    def get_queryset(self):
+        queryset = LeconCoursFP.objects.all()
+        matiere_id = self.request.query_params.get('matiere')
+        if matiere_id:
+            queryset = queryset.filter(matiere_id=matiere_id)
+        if not self.request.user.is_staff:
+            queryset = queryset.filter(active=True)
+        return queryset
 
