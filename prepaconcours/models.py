@@ -356,6 +356,7 @@ class Utilisateur(AbstractBaseUser, PermissionsMixin):
     last_login_ua = models.TextField(null=True, blank=True)
     last_login_device = models.TextField(null=True, blank=True)
     cycle = models.ForeignKey(Cycle, null=True, blank=True, on_delete=models.SET_NULL)
+    plan_test_utilise = models.BooleanField(default=False, help_text="Indique si l'utilisateur a déjà utilisé le plan test gratuit")
 
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['nom_complet']

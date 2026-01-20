@@ -4937,10 +4937,7 @@ class AbonnementViewSet(viewsets.ModelViewSet):
             questions_restantes = max(0, abonnement.plan.questions_par_jour - quota.questions_utilisees)
         
         # Vérifier si l'utilisateur a déjà utilisé le plan test gratuit
-        a_deja_utilise_plan_test = Abonnement.objects.filter(
-            utilisateur=request.user,
-            plan__code='test'
-        ).exists()
+        a_deja_utilise_plan_test = request.user.plan_test_utilise
         
         data = {
             'a_abonnement_actif': abonnement is not None,
@@ -4984,6 +4981,13 @@ class PaiementViewSet(viewsets.ViewSet):
         
         # 🆓 Gestion des plans gratuits (prix = 0)
         if plan.prix == 0:
+            # Vérifier si c'est le plan test et si l'utilisateur l'a déjà utilisé
+            if plan.code == 'test' and request.user.plan_test_utilise:
+                return Response({
+                    'success': False,
+                    'detail': 'Vous avez déjà utilisé votre période d\'essai gratuite. Veuillez choisir un autre plan.'
+                }, status=400)
+            
             # Créer directement l'abonnement sans passer par CinetPay
             from datetime import timedelta
             from django.utils import timezone
@@ -5022,6 +5026,12 @@ class PaiementViewSet(viewsets.ViewSet):
             )
             
             logger.info(f"[PLAN GRATUIT] Abonnement activé pour {request.user.email}: {plan.nom}")
+            
+            # Marquer le plan test comme utilisé pour cet utilisateur
+            if plan.code == 'test':
+                request.user.plan_test_utilise = True
+                request.user.save(update_fields=['plan_test_utilise'])
+                logger.info(f"[PLAN TEST] Marqué comme utilisé pour {request.user.email}")
             
             return Response({
                 'success': True,
