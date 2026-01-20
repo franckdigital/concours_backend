@@ -6142,10 +6142,10 @@ class MatiereCoursFPViewSet(viewsets.ModelViewSet):
     """ViewSet pour les matières de cours Fonction Publique"""
     queryset = MatiereCoursFP.objects.all()
     serializer_class = MatiereCoursFPSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
-        queryset = MatiereCoursFP.objects.all()
+        queryset = MatiereCoursFP.objects.all().order_by('ordre', 'nom')
         if not self.request.user.is_staff:
             queryset = queryset.filter(active=True)
         return queryset
@@ -6168,10 +6168,10 @@ class LeconCoursFPViewSet(viewsets.ModelViewSet):
     """ViewSet pour les leçons de cours Fonction Publique"""
     queryset = LeconCoursFP.objects.all()
     serializer_class = LeconCoursFPSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
-        queryset = LeconCoursFP.objects.all()
+        queryset = LeconCoursFP.objects.all().order_by('ordre', 'titre')
         matiere_id = self.request.query_params.get('matiere')
         if matiere_id:
             queryset = queryset.filter(matiere_id=matiere_id)
