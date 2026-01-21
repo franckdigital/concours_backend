@@ -1745,12 +1745,15 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                     print(f"  ✓ Domaine '{domaine_nom}' créé")
                                 
                             # Trouver ou créer la leçon (type quiz)
-                            lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere, 'type_lecon': 'quiz'}
-                            if domaine:
-                                lecon_filter['domaine'] = domaine
-                            
-                            lecon = Lecon.objects.filter(**lecon_filter).first()
-                            if not lecon:
+                            # D'abord chercher sans le domaine pour éviter les doublons
+                            lecon = Lecon.objects.filter(nom__iexact=lecon_nom, matiere=matiere, type_lecon='quiz').first()
+                            if lecon:
+                                # Si la leçon existe et qu'on a un domaine, mettre à jour le domaine
+                                if domaine and lecon.domaine != domaine:
+                                    lecon.domaine = domaine
+                                    lecon.save()
+                                    print(f"  ✓ Leçon '{lecon_nom}' mise à jour avec domaine '{domaine_nom}'")
+                            else:
                                 lecon = Lecon.objects.create(
                                     nom=lecon_nom,
                                     matiere=matiere,
