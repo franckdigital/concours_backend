@@ -1744,8 +1744,8 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                     domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
                                     print(f"  ✓ Domaine '{domaine_nom}' créé")
                                 
-                            # Trouver ou créer la leçon
-                            lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere}
+                            # Trouver ou créer la leçon (type quiz)
+                            lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere, 'type_lecon': 'quiz'}
                             if domaine:
                                 lecon_filter['domaine'] = domaine
                             
@@ -1755,6 +1755,7 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                     nom=lecon_nom,
                                     matiere=matiere,
                                     domaine=domaine,
+                                    type_lecon='quiz',
                                     ordre=Lecon.objects.filter(matiere=matiere).count() + 1,
                                     active=True
                                 )
