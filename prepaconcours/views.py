@@ -1728,19 +1728,19 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                 # Chercher ou créer la catégorie
                                 categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
                                 if not categorie:
-                                    categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, est_actif=True)
+                                    categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, active=True)
                                     print(f"  ✓ Catégorie '{categorie_nom}' créée")
                                 
                                 # Chercher ou créer la sous-catégorie
                                 sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
                                 if not sous_categorie:
-                                    sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, est_actif=True)
+                                    sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, active=True)
                                     print(f"  ✓ Sous-catégorie '{sous_categorie_nom}' créée")
                                 
                                 # Chercher ou créer le domaine
                                 domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
                                 if not domaine:
-                                    domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
+                                    domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, active=True)
                                     print(f"  ✓ Domaine '{domaine_nom}' créé")
                                 
                             # Trouver ou créer la leçon (type quiz)
@@ -4751,19 +4751,19 @@ def import_questions_excel(request):
                     # Chercher ou créer la catégorie
                     categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
                     if not categorie:
-                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, est_actif=True)
+                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, active=True)
                         logger.info(f"Catégorie créée: {categorie_nom} pour matière {matiere_nom}")
                     
                     # Chercher ou créer la sous-catégorie
                     sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
                     if not sous_categorie:
-                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, est_actif=True)
+                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, active=True)
                         logger.info(f"Sous-catégorie créée: {sous_categorie_nom} pour catégorie {categorie_nom}")
                     
                     # Chercher ou créer le domaine
                     domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
                     if not domaine:
-                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
+                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, active=True)
                         logger.info(f"Domaine créé: {domaine_nom} pour sous-catégorie {sous_categorie_nom}")
                 
                 # Trouver ou créer la leçon (type quiz)
@@ -5481,19 +5481,19 @@ def import_questions_evaluation(request):
                     # Chercher ou créer la catégorie
                     categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
                     if not categorie:
-                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, est_actif=True)
+                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, active=True)
                         logger.info(f"Catégorie créée: {categorie_nom} pour matière {matiere_nom}")
                     
                     # Chercher ou créer la sous-catégorie
                     sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
                     if not sous_categorie:
-                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, est_actif=True)
+                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, active=True)
                         logger.info(f"Sous-catégorie créée: {sous_categorie_nom} pour catégorie {categorie_nom}")
                     
                     # Chercher ou créer le domaine
                     domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
                     if not domaine:
-                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
+                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, active=True)
                         logger.info(f"Domaine créé: {domaine_nom} pour sous-catégorie {sous_categorie_nom}")
                 
                 # Trouver ou créer la leçon
