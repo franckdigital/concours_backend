@@ -4863,7 +4863,7 @@ def template_excel_questions(request):
     
     # Créer un DataFrame avec les colonnes requises et des exemples
     data = {
-        'texte': ['Quelle est la capitale de la France ?', 'Le soleil tourne autour de la terre.', 'Quels sont les océans ?', 'Quel film ivoirien a remporté un oscar ?'],
+        'texte_question': ['Quelle est la capitale de la France ?', 'Le soleil tourne autour de la terre.', 'Quels sont les océans ?', 'Quel film ivoirien a remporté un oscar ?'],
         'type_question': ['choix_unique', 'vrai_faux', 'choix_multiple', 'choix_unique'],
         'matiere_nom': ['Culture Générale', 'Sciences', 'Géographie', 'Culture générale'],
         'categorie_nom': ['', '', '', 'Afrique'],
@@ -4893,7 +4893,7 @@ def template_excel_questions(request):
                 '=== TEMPLATE IMPORT QUESTIONS QUIZ ===',
                 '',
                 'Colonnes obligatoires:',
-                '- texte: Le texte de la question',
+                '- texte_question: Le texte de la question',
                 '- type_question: choix_unique, choix_multiple, vrai_faux, texte_court, texte_long',
                 '- matiere_nom: Nom exact de la matière (doit exister dans le système)',
                 '',
