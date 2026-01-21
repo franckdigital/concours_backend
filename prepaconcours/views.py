@@ -473,10 +473,10 @@ class SessionQuizViewSet(viewsets.ModelViewSet):
                     # Gérer les réponses simples (A, B, C, D) et multiples (A,B,C)
                     reponses_lettres = [r.strip() for r in reponse_choisie.split(',')]
                     
-                    # Valider que toutes les lettres sont valides
+                    # Valider que toutes les lettres sont valides (A-Z pour supporter plus de 4 choix)
                     for lettre in reponses_lettres:
-                        if lettre not in ['A', 'B', 'C', 'D']:
-                            return Response({'detail': f'Réponse invalide: {lettre}. Doit être A, B, C ou D.'}, status=400)
+                        if not lettre or len(lettre) != 1 or lettre not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
+                            return Response({'detail': f'Réponse invalide: {lettre}. Doit être une lettre A-Z.'}, status=400)
                     
                     # Récupérer les choix de la question
                     choix_list = list(question.choix.all().order_by('id'))
