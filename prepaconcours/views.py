@@ -4710,19 +4710,26 @@ def import_questions_excel(request):
                     questions_echouees += 1
                     continue
                 
-                # Trouver le domaine si la hiérarchie est spécifiée
+                # Trouver ou créer le domaine si la hiérarchie est spécifiée
                 domaine = None
                 if categorie_nom and sous_categorie_nom and domaine_nom:
-                    # Chercher la catégorie
+                    # Chercher ou créer la catégorie
                     categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
-                    if categorie:
-                        # Chercher la sous-catégorie
-                        sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
-                        if sous_categorie:
-                            # Chercher le domaine
-                            domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
-                            if not domaine:
-                                logger.warning(f"Ligne {index+2}: Domaine '{domaine_nom}' non trouvé pour la hiérarchie spécifiée")
+                    if not categorie:
+                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, est_actif=True)
+                        logger.info(f"Catégorie créée: {categorie_nom} pour matière {matiere_nom}")
+                    
+                    # Chercher ou créer la sous-catégorie
+                    sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
+                    if not sous_categorie:
+                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, est_actif=True)
+                        logger.info(f"Sous-catégorie créée: {sous_categorie_nom} pour catégorie {categorie_nom}")
+                    
+                    # Chercher ou créer le domaine
+                    domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
+                    if not domaine:
+                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
+                        logger.info(f"Domaine créé: {domaine_nom} pour sous-catégorie {sous_categorie_nom}")
                 
                 # Trouver ou créer la leçon (type quiz)
                 lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere, 'type_lecon': 'quiz'}
@@ -5433,16 +5440,26 @@ def import_questions_evaluation(request):
                     questions_echouees += 1
                     continue
                 
-                # Trouver le domaine si la hiérarchie est spécifiée
+                # Trouver ou créer le domaine si la hiérarchie est spécifiée
                 domaine = None
                 if categorie_nom and sous_categorie_nom and domaine_nom:
+                    # Chercher ou créer la catégorie
                     categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
-                    if categorie:
-                        sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
-                        if sous_categorie:
-                            domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
-                            if not domaine:
-                                logger.warning(f"Ligne {index + 2}: Domaine '{domaine_nom}' non trouvé pour la hiérarchie spécifiée")
+                    if not categorie:
+                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, est_actif=True)
+                        logger.info(f"Catégorie créée: {categorie_nom} pour matière {matiere_nom}")
+                    
+                    # Chercher ou créer la sous-catégorie
+                    sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
+                    if not sous_categorie:
+                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, est_actif=True)
+                        logger.info(f"Sous-catégorie créée: {sous_categorie_nom} pour catégorie {categorie_nom}")
+                    
+                    # Chercher ou créer le domaine
+                    domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
+                    if not domaine:
+                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
+                        logger.info(f"Domaine créé: {domaine_nom} pour sous-catégorie {sous_categorie_nom}")
                 
                 # Trouver ou créer la leçon
                 lecon = None
