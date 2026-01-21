@@ -5589,7 +5589,7 @@ def import_questions_evaluation(request):
         ImportExcel.objects.create(
             utilisateur=request.user,
             fichier_nom=uploaded_file.name,
-            import_type='questions_evaluation_ena',
+            import_type='questions_evaluation',
             nombre_elements_importes=questions_importees,
             status='completed'
         )

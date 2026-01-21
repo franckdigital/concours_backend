@@ -725,6 +725,7 @@ class SessionQuiz(models.Model):
 class ImportExcel(models.Model):
     IMPORT_TYPES = [
         ('questions', 'Questions'),
+        ('questions_evaluation', 'Questions Évaluation'),
         ('matieres', 'Matières'),
         ('utilisateurs', 'Utilisateurs'),
     ]
@@ -738,7 +739,7 @@ class ImportExcel(models.Model):
     
     utilisateur = models.ForeignKey(Utilisateur, null=True, blank=True, on_delete=models.SET_NULL, related_name='imports_excel')
     fichier_nom = models.CharField(max_length=255, verbose_name="Nom du fichier")
-    import_type = models.CharField(max_length=20, choices=IMPORT_TYPES, default='questions', verbose_name="Type d'import")
+    import_type = models.CharField(max_length=30, choices=IMPORT_TYPES, default='questions', verbose_name="Type d'import")
     nombre_elements_importes = models.PositiveIntegerField(default=0, verbose_name="Éléments importés")
     nombre_echecs = models.PositiveIntegerField(default=0, verbose_name="Échecs")
     date_import = models.DateTimeField(default=timezone.now, verbose_name="Date d'import")
