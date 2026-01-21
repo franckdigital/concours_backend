@@ -5590,7 +5590,8 @@ def import_questions_evaluation(request):
             utilisateur=request.user,
             fichier_nom=uploaded_file.name,
             import_type='questions_evaluation_ena',
-            nombre_questions_importees=questions_importees
+            nombre_elements_importes=questions_importees,
+            status='completed'
         )
         
         return Response({
