@@ -5042,12 +5042,14 @@ class PaiementViewSet(viewsets.ViewSet):
             date_debut = timezone.now()
             if plan.duree == '24h':
                 date_fin = date_debut + timedelta(hours=24)
+            elif plan.duree == '7_jours':
+                date_fin = date_debut + timedelta(days=7)
             elif plan.duree == '1_mois':
                 date_fin = date_debut + timedelta(days=30)
             elif plan.duree == '12_mois':
                 date_fin = date_debut + timedelta(days=365)
             else:
-                date_fin = date_debut + timedelta(hours=24)
+                date_fin = date_debut + timedelta(hours=24)  # Default: 24h pour plan test
             
             # Désactiver les anciens abonnements
             Abonnement.objects.filter(utilisateur=request.user, statut='actif').update(statut='annule')
@@ -5277,6 +5279,8 @@ class PaiementViewSet(viewsets.ViewSet):
         # Calculer la date de fin selon la durée du plan
         if plan.duree == '24h':
             date_fin = timezone.now() + timedelta(hours=24)
+        elif plan.duree == '7_jours':
+            date_fin = timezone.now() + timedelta(days=7)
         elif plan.duree == '1_mois':
             date_fin = timezone.now() + timedelta(days=30)
         elif plan.duree == '12_mois':

@@ -10,20 +10,20 @@ class Command(BaseCommand):
             {
                 'code': 'test',
                 'nom': 'Plan Test',
-                'description': 'Essayez gratuitement pendant 7 jours avec accès complet',
+                'description': 'Essayez gratuitement pendant 24 heures - 100 questions max',
                 'prix': 0,
-                'duree': '7_jours',
-                'questions_par_jour': 0,  # Illimité pour test
-                'examens_blancs_par_mois': 5,
-                'acces_ena': True,
-                'acces_fonction_publique': True,  # Accès FP activé pour test
-                'acces_tous_concours': True,
-                'mode_classique': True,
-                'mode_chronometre': True,
-                'statistiques_basiques': True,
-                'statistiques_avancees': True,
-                'corrections_detaillees': True,
-                'support_email': False,
+                'duree': '24h',
+                'questions_par_jour': 100,  # 100 questions max cumulées
+                'examens_blancs_par_mois': 0,  # Pas d'examens blancs
+                'acces_ena': True,  # Accès ENA uniquement
+                'acces_fonction_publique': False,  # Pas d'accès FP
+                'acces_tous_concours': False,  # Pas tous concours
+                'mode_classique': True,  # Mode classique uniquement
+                'mode_chronometre': False,  # Pas de mode chronomètre
+                'statistiques_basiques': False,  # Pas de statistiques
+                'statistiques_avancees': False,  # Pas de statistiques
+                'corrections_detaillees': False,  # Pas de corrections détaillées
+                'support_email': False,  # Pas de support
                 'support_prioritaire': False,
                 'support_vip': False,
                 'export_pdf': False,

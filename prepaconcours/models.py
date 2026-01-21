@@ -1102,6 +1102,7 @@ TYPE_PLAN_CHOICES = [
 
 DUREE_PLAN_CHOICES = [
     ('24h', '24 heures'),
+    ('7_jours', '7 jours'),
     ('1_mois', '1 mois'),
     ('12_mois', '12 mois'),
 ]
