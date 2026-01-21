@@ -1703,19 +1703,18 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                             print(f"  - Recherche de la matière: '{matiere_nom}' (repr: {repr(matiere_nom)})")
                             print(f"  - Recherche de la leçon: '{lecon_nom}'")
                             
-                            # Trouver ou créer la matière ENA premier tour
-                            matiere, matiere_created = Matiere.objects.get_or_create(
-                                nom__iexact=matiere_nom.strip(),
-                                choix_concours='ENA',
-                                tour_ena='premier_tour',
-                                defaults={
-                                    'nom': matiere_nom.strip(),
-                                    'choix_concours': 'ENA',
-                                    'tour_ena': 'premier_tour'
-                                }
-                            )
-                            if matiere_created:
+                            # Trouver ou créer la matière (chercher d'abord par nom insensible à la casse)
+                            matiere = Matiere.objects.filter(nom__iexact=matiere_nom.strip()).first()
+                            if not matiere:
+                                # Créer la matière si elle n'existe pas
+                                matiere = Matiere.objects.create(
+                                    nom=matiere_nom.strip(),
+                                    choix_concours='ENA',
+                                    tour_ena='premier_tour'
+                                )
                                 print(f"  ✓ Matière '{matiere_nom}' créée automatiquement")
+                            else:
+                                print(f"  - Matière '{matiere.nom}' trouvée (ID: {matiere.id})")
                             
                             # Créer la hiérarchie si spécifiée (catégorie, sous-catégorie, domaine)
                             categorie_nom = q_data.get('categorie_nom', '').strip()
