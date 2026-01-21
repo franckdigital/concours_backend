@@ -1593,6 +1593,9 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                         'type_question': clean_value(row.get('type_question', 'choix_unique'), 'type_question'),
                         'explication': clean_value(row.get('explication', ''), 'explication'),
                         'temps_limite': int(row.get('temps_limite', 0)) if pd.notna(row.get('temps_limite', 0)) and str(row.get('temps_limite', '')).strip() else None,
+                        'categorie_nom': clean_value(row.get('categorie_nom', ''), 'categorie_nom'),
+                        'sous_categorie_nom': clean_value(row.get('sous_categorie_nom', ''), 'sous_categorie_nom'),
+                        'domaine_nom': clean_value(row.get('domaine_nom', ''), 'domaine_nom'),
                         'choix': []
                     }
                     
@@ -1713,20 +1716,49 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                             )
                             if matiere_created:
                                 print(f"  ✓ Matière '{matiere_nom}' créée automatiquement")
+                            
+                            # Créer la hiérarchie si spécifiée (catégorie, sous-catégorie, domaine)
+                            categorie_nom = q_data.get('categorie_nom', '').strip()
+                            sous_categorie_nom = q_data.get('sous_categorie_nom', '').strip()
+                            domaine_nom = q_data.get('domaine_nom', '').strip()
+                            domaine = None
+                            
+                            if categorie_nom and sous_categorie_nom and domaine_nom:
+                                print(f"  - Création hiérarchie: {categorie_nom} > {sous_categorie_nom} > {domaine_nom}")
+                                
+                                # Chercher ou créer la catégorie
+                                categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
+                                if not categorie:
+                                    categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, est_actif=True)
+                                    print(f"  ✓ Catégorie '{categorie_nom}' créée")
+                                
+                                # Chercher ou créer la sous-catégorie
+                                sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
+                                if not sous_categorie:
+                                    sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, est_actif=True)
+                                    print(f"  ✓ Sous-catégorie '{sous_categorie_nom}' créée")
+                                
+                                # Chercher ou créer le domaine
+                                domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
+                                if not domaine:
+                                    domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, est_actif=True)
+                                    print(f"  ✓ Domaine '{domaine_nom}' créé")
                                 
                             # Trouver ou créer la leçon
-                            lecon, lecon_created = Lecon.objects.get_or_create(
-                                nom__iexact=lecon_nom,
-                                matiere=matiere,
-                                defaults={
-                                    'nom': lecon_nom,
-                                    'matiere': matiere,
-                                    'ordre': Lecon.objects.filter(matiere=matiere).count() + 1,
-                                    'active': True
-                                }
-                            )
-                            if lecon_created:
-                                print(f"  ✓ Leçon '{lecon_nom}' créée automatiquement")
+                            lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere}
+                            if domaine:
+                                lecon_filter['domaine'] = domaine
+                            
+                            lecon = Lecon.objects.filter(**lecon_filter).first()
+                            if not lecon:
+                                lecon = Lecon.objects.create(
+                                    nom=lecon_nom,
+                                    matiere=matiere,
+                                    domaine=domaine,
+                                    ordre=Lecon.objects.filter(matiere=matiere).count() + 1,
+                                    active=True
+                                )
+                                print(f"  ✓ Leçon '{lecon_nom}' créée" + (f" dans domaine '{domaine_nom}'" if domaine else ""))
                                 
                             if not is_preview:
                                 # Mapping automatique des types de questions (case insensitive)
