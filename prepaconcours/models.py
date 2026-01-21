@@ -652,6 +652,7 @@ class Choix(models.Model):
     explication = models.TextField(null=True, blank=True)
 
     class Meta:
+        ordering = ['id']
         unique_together = ('question', 'texte')
 
     def __str__(self):

@@ -352,7 +352,7 @@ class SessionQuizViewSet(viewsets.ModelViewSet):
                 explication = question.explication
                 # Correction selon le type
                 if question.type_question == 'choix_unique':
-                    bonne = any(c.est_correct and str(c.id) == str(rep) for c in question.choix.all())
+                    bonne = any(c.est_correct and str(c.id) == str(rep) for c in question.choix.all().order_by('id'))
                 elif question.type_question == 'choix_multiple':
                     corrects = set(str(c.id) for c in question.choix.filter(est_correct=True))
                     donnes = set(rep or [])
