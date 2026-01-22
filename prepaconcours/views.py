@@ -5106,7 +5106,7 @@ class PaiementViewSet(viewsets.ViewSet):
             "site_id": CINETPAY_SITE_ID,
             "transaction_id": transaction_id,
             "amount": plan.prix,
-            "currency": "XAF",
+            "currency": "XOF",
             "description": f"Abonnement {plan.nom} - Prépa Concours",
             "customer_name": request.user.nom_complet or request.user.email,
             "customer_surname": "",
