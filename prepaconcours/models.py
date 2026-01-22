@@ -1211,7 +1211,7 @@ class Transaction(models.Model):
     
     # Montant et statut
     montant = models.IntegerField(help_text="Montant en FCFA")
-    devise = models.CharField(max_length=10, default='XAF')
+    devise = models.CharField(max_length=10, default='XOF')
     statut = models.CharField(max_length=20, choices=STATUT_TRANSACTION_CHOICES, default='pending')
     
     # Métadonnées
