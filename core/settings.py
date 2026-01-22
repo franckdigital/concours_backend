@@ -59,8 +59,8 @@ DEFAULT_FROM_EMAIL = 'votre_email@gmail.com'
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 
 # Configuration CinetPay
-CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '1958551407664610849e5066.96237731')
-CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '5872104')
+CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '146568214666e323728ed8f0.52747552')
+CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '105893574')
 CINETPAY_SECRET_KEY = os.environ.get('CINETPAY_SECRET_KEY', '67618823966461245c58501.39881973')
 
 # URL de base de l'application (à configurer selon l'environnement)
