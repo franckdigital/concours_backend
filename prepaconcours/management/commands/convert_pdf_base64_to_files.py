@@ -3,7 +3,7 @@ from prepaconcours.models import LeconCoursFP
 import base64
 import os
 from django.conf import settings
-from django.core.files.base import ContentFile
+from django.utils.text import slugify
 
 
 class Command(BaseCommand):
@@ -25,7 +25,8 @@ class Command(BaseCommand):
                 pdf_data = base64.b64decode(base64_data)
                 
                 # Créer le nom de fichier
-                filename = f"{lecon.titre.replace(' ', '_').replace('/', '_')}.pdf"
+                safe_slug = slugify(lecon.titre) or f"lecon-{lecon.id}"
+                filename = f"{lecon.id}-{safe_slug}.pdf"
                 
                 # Créer le dossier si nécessaire
                 upload_dir = os.path.join(settings.MEDIA_ROOT, 'cours_fp', 'pdf')
