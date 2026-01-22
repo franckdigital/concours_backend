@@ -35,7 +35,7 @@ class Command(BaseCommand):
                 'code': 'basique',
                 'nom': 'Plan Basique',
                 'description': 'Accès aux quiz ENA et Fonction Publique avec statistiques de base',
-                'prix': 2500,
+                'prix': 100,
                 'duree': '1_mois',
                 'questions_par_jour': 200,
                 'examens_blancs_par_mois': 2,
