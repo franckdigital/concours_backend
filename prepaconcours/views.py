@@ -5134,6 +5134,13 @@ class PaiementViewSet(viewsets.ViewSet):
         }
         
         try:
+            # Log des données envoyées (masquer les infos sensibles)
+            logger.info(f"[CINETPAY] URL: {CINETPAY_BASE_URL}/payment")
+            logger.info(f"[CINETPAY] API_KEY: {CINETPAY_API_KEY[:10]}...")
+            logger.info(f"[CINETPAY] SITE_ID: {CINETPAY_SITE_ID}")
+            logger.info(f"[CINETPAY] Transaction ID: {transaction_id}")
+            logger.info(f"[CINETPAY] Montant: {plan.prix}")
+            
             # Appel à l'API CinetPay
             response = requests.post(
                 f"{CINETPAY_BASE_URL}/payment",

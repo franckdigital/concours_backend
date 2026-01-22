@@ -64,7 +64,8 @@ CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '105893574')
 CINETPAY_SECRET_KEY = os.environ.get('CINETPAY_SECRET_KEY', '67618823966461245c58501.39881973')
 
 # URL de base de l'application (à configurer selon l'environnement)
-APP_BASE_URL = os.environ.get('APP_BASE_URL', 'http://localhost:8000')
+#APP_BASE_URL = os.environ.get('APP_BASE_URL', 'http://localhost:8000')
+APP_BASE_URL = os.environ.get('APP_BASE_URL', 'https://api-concours.numerix.digital')
 
 # URLs de callback CinetPay
 CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/payments/cinetpay/return'
