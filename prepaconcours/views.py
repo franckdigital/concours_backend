@@ -5100,7 +5100,7 @@ class PaiementViewSet(viewsets.ViewSet):
             telephone=telephone
         )
         
-        # Préparer les données pour CinetPay
+        # Préparer les données pour CinetPay (champs minimaux requis)
         cinetpay_data = {
             "apikey": CINETPAY_API_KEY,
             "site_id": CINETPAY_SITE_ID,
@@ -5109,28 +5109,10 @@ class PaiementViewSet(viewsets.ViewSet):
             "currency": "XOF",
             "description": f"Abonnement {plan.nom} - Prépa Concours",
             "customer_name": request.user.nom_complet or request.user.email,
-            "customer_surname": "",
             "customer_email": request.user.email,
-            "customer_phone_number": telephone or request.user.telephone or "",
-            "customer_address": "",
-            "customer_city": "Douala",
-            "customer_country": "CM",
-            "customer_state": "CM",
-            "customer_zip_code": "",
             "notify_url": "https://api-concours.numerix.digital/api/paiement/webhook/",
             "return_url": "https://api-concours.numerix.digital/api/paiement/retour/",
-            "channels": "ALL",
-            "metadata": f"plan_id:{plan.id},user_id:{request.user.id}",
-            "lang": "FR",
-            "invoice_data": {
-                "items": [
-                    {
-                        "name": plan.nom,
-                        "quantity": 1,
-                        "unit_price": plan.prix
-                    }
-                ]
-            }
+            "channels": "ALL"
         }
         
         try:
