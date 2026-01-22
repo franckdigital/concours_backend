@@ -5112,7 +5112,8 @@ class PaiementViewSet(viewsets.ViewSet):
             "customer_email": request.user.email,
             "notify_url": "https://api-concours.numerix.digital/api/paiement/webhook/",
             "return_url": "https://api-concours.numerix.digital/api/paiement/retour/",
-            "channels": "ALL"
+            "channels": "ALL",
+            "metadata": transaction_id
         }
         
         try:
@@ -5308,22 +5309,28 @@ def cinetpay_webhook(request):
     cpm_trans_id = request.data.get('cpm_trans_id')
     cpm_site_id = request.data.get('cpm_site_id')
     cpm_trans_status = request.data.get('cpm_trans_status')
-    cpm_custom = request.data.get('cpm_custom')  # Notre transaction_id
+    cpm_custom = request.data.get('cpm_custom')  # Souvent alimenté par "metadata"
     
-    if not cpm_custom:
-        return Response({'status': 'error', 'message': 'transaction_id manquant'}, status=400)
+    # Selon les implémentations, l'ID de transaction peut arriver sous différents champs.
+    transaction_id = cpm_custom or request.data.get('transaction_id') or request.data.get('cpm_trans_id')
+    
+    if not transaction_id:
+        logger.warning("[CINETPAY WEBHOOK] Identifiant de transaction manquant (cpm_custom/transaction_id/cpm_trans_id)")
+        # Répondre 200 pour éviter les retries/bad gateway côté CinetPay, tout en loggant.
+        return Response({'status': 'ok', 'message': 'transaction_id manquant'}, status=200)
     
     try:
-        transaction = Transaction.objects.get(transaction_id=cpm_custom)
+        transaction = Transaction.objects.get(transaction_id=transaction_id)
     except Transaction.DoesNotExist:
-        logger.error(f"[CINETPAY WEBHOOK] Transaction non trouvée: {cpm_custom}")
-        return Response({'status': 'error', 'message': 'Transaction non trouvée'}, status=404)
+        logger.error(f"[CINETPAY WEBHOOK] Transaction non trouvée: {transaction_id}")
+        # Idem: 200 pour éviter les retries; on loggue et on sort.
+        return Response({'status': 'ok', 'message': 'Transaction non trouvée'}, status=200)
     
     # Vérifier le statut auprès de CinetPay pour confirmer
     check_data = {
         "apikey": CINETPAY_API_KEY,
         "site_id": CINETPAY_SITE_ID,
-        "transaction_id": cpm_custom
+        "transaction_id": transaction_id
     }
     
     try:
@@ -5344,7 +5351,7 @@ def cinetpay_webhook(request):
                 # Activer l'abonnement
                 paiement_viewset = PaiementViewSet()
                 paiement_viewset._activer_abonnement(transaction, data)
-                logger.info(f"[CINETPAY WEBHOOK] Abonnement activé via webhook: {cpm_custom}")
+                logger.info(f"[CINETPAY WEBHOOK] Abonnement activé via webhook: {transaction_id}")
             elif status == 'REFUSED':
                 transaction.statut = 'failed'
                 transaction.cinetpay_response = result
