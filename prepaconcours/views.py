@@ -4438,9 +4438,7 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
                 'rang': rang,
                 'utilisateur': {
                     'id': user.id,
-                    'nom': user.nom or '',
-                    'prenom': user.prenom or '',
-                    'nom_complet': user.nom_complet or user.username,
+                    'nom_complet': user.nom_complet or user.email or 'Anonyme',
                 },
                 'score': round(session.score_final or 0, 2),
                 'bonnes_reponses': session.nombre_bonnes_reponses or 0,
