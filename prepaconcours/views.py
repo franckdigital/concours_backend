@@ -4393,6 +4393,76 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
         except Exception as e:
             logger.error(f'Erreur finish composition: {e}')
             return Response({'error': str(e)}, status=500)
+    
+    @action(detail=False, methods=['get'])
+    def classement(self, request):
+        """Récupérer le classement national des candidats pour la composition"""
+        matiere = request.query_params.get('matiere', None)
+        
+        # Récupérer toutes les sessions terminées
+        queryset = SessionComposition.objects.filter(
+            est_terminee=True
+        ).select_related('utilisateur')
+        
+        if matiere:
+            queryset = queryset.filter(matiere_combinee=matiere)
+        
+        # Pour chaque utilisateur, garder uniquement le meilleur score
+        from django.db.models import Max
+        best_scores = queryset.values('utilisateur').annotate(
+            best_score=Max('score_final')
+        )
+        
+        # Récupérer les sessions correspondant aux meilleurs scores
+        classement_data = []
+        user_best_sessions = {}
+        
+        for session in queryset.order_by('-score_final', 'date_fin'):
+            user_id = session.utilisateur.id
+            if user_id not in user_best_sessions:
+                user_best_sessions[user_id] = session
+        
+        # Trier par score décroissant puis par date
+        sorted_sessions = sorted(
+            user_best_sessions.values(),
+            key=lambda x: (-x.score_final if x.score_final else 0, x.date_fin or timezone.now())
+        )
+        
+        # Construire le classement avec les rangs
+        current_user_id = request.user.id if request.user.is_authenticated else None
+        
+        for rang, session in enumerate(sorted_sessions, 1):
+            user = session.utilisateur
+            classement_data.append({
+                'id': session.id,
+                'rang': rang,
+                'utilisateur': {
+                    'id': user.id,
+                    'nom': user.nom or '',
+                    'prenom': user.prenom or '',
+                    'nom_complet': user.nom_complet or user.username,
+                },
+                'score': round(session.score_final or 0, 2),
+                'bonnes_reponses': session.nombre_bonnes_reponses or 0,
+                'total_questions': session.nombre_total_questions or 0,
+                'matiere': session.matiere_combinee,
+                'date_composition': session.date_fin.isoformat() if session.date_fin else None,
+                'is_current_user': user.id == current_user_id
+            })
+        
+        # Trouver la position de l'utilisateur actuel
+        user_position = None
+        for entry in classement_data:
+            if entry['is_current_user']:
+                user_position = entry['rang']
+                break
+        
+        return Response({
+            'success': True,
+            'classement': classement_data[:100],  # Top 100
+            'total_participants': len(classement_data),
+            'user_position': user_position
+        })
 
 
 # === ViewSet pour les configurations de composition ===
@@ -5004,7 +5074,12 @@ class TransactionViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
-        return Transaction.objects.filter(utilisateur=self.request.user)
+        user = self.request.user
+        # Les admins voient toutes les transactions
+        if user.is_staff or user.is_superuser:
+            return Transaction.objects.select_related('utilisateur', 'plan', 'abonnement').order_by('-date_creation')
+        # Les utilisateurs normaux voient seulement leurs transactions
+        return Transaction.objects.filter(utilisateur=user).select_related('plan', 'abonnement').order_by('-date_creation')
 
 
 class PaiementViewSet(viewsets.ViewSet):

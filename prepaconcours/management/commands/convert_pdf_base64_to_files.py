@@ -37,8 +37,10 @@ class Command(BaseCommand):
                 with open(file_path, 'wb') as f:
                     f.write(pdf_data)
                 
-                # Mettre à jour l'URL du PDF
-                lecon.pdf_url = f"{settings.MEDIA_URL}cours_fp/pdf/{filename}"
+                # Mettre à jour l'URL du PDF avec le domaine complet
+                # Google Docs Viewer a besoin d'une URL publique complète
+                base_url = "https://api-concours.numerix.digital"
+                lecon.pdf_url = f"{base_url}{settings.MEDIA_URL}cours_fp/pdf/{filename}"
                 lecon.save()
                 
                 self.stdout.write(self.style.SUCCESS(f'✓ Converti: {lecon.titre}'))
