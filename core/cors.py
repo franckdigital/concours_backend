@@ -31,22 +31,37 @@ class CorsMiddleware(BaseCorsMiddleware):
         if not origin and settings.DEBUG:
             origin = 'http://localhost:3000'
             
-        # Vérifier si l'origine est autorisée
+        # Vérifier si CORS_ALLOW_ALL_ORIGINS est activé
+        allow_all = getattr(settings, 'CORS_ALLOW_ALL_ORIGINS', False)
+        
+        # Liste explicite des origines autorisées
         allowed_origins = getattr(settings, 'CORS_ALLOWED_ORIGINS', [])
-        is_allowed = any(
-            re.match(re.escape(domain).replace('\\*', '.*') + '$', origin) 
-            for domain in allowed_origins
-        )
+        
+        # Ajouter les domaines de production
+        production_origins = [
+            'https://concours.numerix.digital',
+            'https://api-concours.numerix.digital',
+            'http://localhost:3000',
+            'http://localhost:3001',
+            'http://localhost:8000',
+            'http://127.0.0.1:3000',
+            'http://127.0.0.1:8000',
+        ]
+        
+        # Si CORS_ALLOW_ALL_ORIGINS est True, autoriser toutes les origines
+        if allow_all:
+            is_allowed = True
+        else:
+            # Vérifier si l'origine est dans la liste autorisée
+            all_allowed = list(allowed_origins) + production_origins
+            is_allowed = origin in all_allowed or any(
+                re.match(re.escape(domain).replace('\\*', '.*') + '$', origin) 
+                for domain in all_allowed
+            )
         
         # En mode debug, accepter toutes les origines locales
-        if not is_allowed and settings.DEBUG and any(origin.startswith(f'http://localhost:') for port in ['3000', '3001', '8000']):
+        if not is_allowed and settings.DEBUG and origin and origin.startswith('http://localhost:'):
             is_allowed = True
-            if origin not in allowed_origins:
-                allowed_origins.append(origin)
-        
-        # Si l'origine n'est toujours pas autorisée, retourner une erreur 403
-        if not is_allowed and origin:
-            return HttpResponseForbidden("Origine non autorisée")
             
         # Appel à l'implémentation parente pour gérer la logique de base de CORS
         response = super().process_response(request, response)
