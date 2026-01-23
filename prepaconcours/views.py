@@ -4422,10 +4422,11 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
             if user_id not in user_best_sessions:
                 user_best_sessions[user_id] = session
         
-        # Trier par score décroissant puis par date
+        # Trier par date décroissante (plus récent en premier)
         sorted_sessions = sorted(
             user_best_sessions.values(),
-            key=lambda x: (-x.score_final if x.score_final else 0, x.date_fin or timezone.now())
+            key=lambda x: x.date_fin or timezone.now(),
+            reverse=True
         )
         
         # Construire le classement avec les rangs
