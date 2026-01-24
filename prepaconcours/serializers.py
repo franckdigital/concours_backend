@@ -1012,7 +1012,7 @@ class LeconCoursFPSerializer(serializers.ModelSerializer):
         model = LeconCoursFP
         fields = [
             'id', 'matiere', 'matiere_nom', 'titre', 'description',
-            'pdf_url', 'pdf_base64', 'video_url', 'video_embed_url', 
+            'pdf_url', 'video_url', 'video_embed_url', 
             'duree_video_minutes', 'icone', 'ordre', 'active', 'gratuit',
             'date_creation', 'date_modification', 'has_pdf', 'has_video'
         ]

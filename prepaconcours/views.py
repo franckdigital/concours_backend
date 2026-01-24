@@ -6329,7 +6329,7 @@ class LeconCoursFPViewSet(viewsets.ModelViewSet):
     permission_classes = [permissions.IsAuthenticated]
     
     def get_queryset(self):
-        queryset = LeconCoursFP.objects.all().order_by('ordre', 'titre')
+        queryset = LeconCoursFP.objects.select_related('matiere').order_by('ordre', 'titre')
         matiere_id = self.request.query_params.get('matiere')
         if matiere_id:
             queryset = queryset.filter(matiere_id=matiere_id)
