@@ -724,12 +724,13 @@ class TransactionSerializer(serializers.ModelSerializer):
         write_only=True
     )
     utilisateur_nom = serializers.CharField(source='utilisateur.nom_complet', read_only=True)
+    utilisateur_email = serializers.CharField(source='utilisateur.email', read_only=True)
     statut_display = serializers.CharField(source='get_statut_display', read_only=True)
     
     class Meta:
         model = Transaction
         fields = [
-            'id', 'utilisateur', 'utilisateur_nom', 'plan', 'plan_id',
+            'id', 'utilisateur', 'utilisateur_nom', 'utilisateur_email', 'plan', 'plan_id',
             'transaction_id', 'cinetpay_transaction_id', 'payment_url',
             'montant', 'devise', 'statut', 'statut_display',
             'methode_paiement', 'telephone',

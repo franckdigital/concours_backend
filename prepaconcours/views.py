@@ -3116,6 +3116,37 @@ class EvaluationViewSet(viewsets.ModelViewSet):
             'score_moyen': round(score_moyen, 1),
             'message': 'Vous pouvez passer l\'évaluation !' if can_access else 'Atteignez 30% de score moyen sur vos quiz ENA.'
         })
+    
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """Retourne les statistiques d'évaluation de l'utilisateur (score moyen)"""
+        user = request.user
+        
+        # Récupérer toutes les évaluations terminées de l'utilisateur
+        evaluations = Evaluation.objects.filter(utilisateur=user, terminee=True)
+        
+        if not evaluations.exists():
+            return Response({
+                'score_moyen': 0,
+                'averageScore': 0,
+                'total_evaluations': 0,
+                'can_access_composition': False,
+                'message': 'Aucune évaluation terminée'
+            })
+        
+        # Calculer le score moyen des évaluations
+        scores = [float(e.score) for e in evaluations if e.score is not None]
+        score_moyen = sum(scores) / len(scores) if scores else 0
+        
+        can_access_composition = score_moyen >= 50
+        
+        return Response({
+            'score_moyen': round(score_moyen, 1),
+            'averageScore': round(score_moyen, 1),
+            'total_evaluations': evaluations.count(),
+            'can_access_composition': can_access_composition,
+            'message': 'Vous pouvez accéder à la Composition Nationale !' if can_access_composition else f'Obtenez 50% aux évaluations (actuel: {round(score_moyen, 1)}%)'
+        })
 
 class ExamenNationalViewSet(viewsets.ModelViewSet):
     """ViewSet pour les examens nationaux ENA"""
