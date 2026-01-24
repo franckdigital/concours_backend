@@ -313,3 +313,4 @@ EMAIL_PORT = 587
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = 'franckalain.digital@gmail.com'
 EMAIL_HOST_PASSWORD = 'khur fful inlo khvl'
+DEFAULT_FROM_EMAIL = 'Prépa Concours CI <franckalain.digital@gmail.com>'

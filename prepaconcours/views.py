@@ -2476,33 +2476,103 @@ class PasswordResetView(APIView):
             try:
                 user = Utilisateur.objects.get(email=email)
             except Utilisateur.DoesNotExist:
-                return Response({'detail': 'Aucun utilisateur avec cet email.'}, status=status.HTTP_404_NOT_FOUND)
+                # Pour des raisons de sécurité, on retourne toujours un succès
+                return Response({'detail': 'Si un compte existe avec cet email, un lien de réinitialisation a été envoyé.'}, status=status.HTTP_200_OK)
+            
             token = default_token_generator.make_token(user)
             uid = urlsafe_base64_encode(force_bytes(user.pk))
-            # Ici, on simule l’envoi d’email en renvoyant le lien dans la réponse
-            reset_link = f"/api/auth/reset-password-confirm/?uid={uid}&token={token}"
-            return Response({'reset_link': reset_link, 'uid': uid, 'token': token}, status=status.HTTP_200_OK)
+            
+            # Envoyer l'email de réinitialisation
+            try:
+                from .utils import send_email
+                
+                # Lien de réinitialisation (vers une page web ou deep link mobile)
+                reset_link = f"https://prepa-concours.ci/reset-password?uid={uid}&token={token}"
+                
+                subject = "Réinitialisation de votre mot de passe - Prépa Concours CI"
+                message = f"""Bonjour {user.nom_complet},
+
+Vous avez demandé la réinitialisation de votre mot de passe sur Prépa Concours CI.
+
+Voici vos informations de réinitialisation :
+- Code UID : {uid}
+- Token : {token}
+
+Utilisez ces codes dans l'application pour définir votre nouveau mot de passe.
+
+Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet email.
+
+Ce lien expire dans 24 heures.
+
+L'équipe Prépa Concours CI"""
+
+                html_message = f"""
+                <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto;">
+                    <div style="background: linear-gradient(135deg, #ff6600, #ff8800); padding: 30px; text-align: center; border-radius: 10px 10px 0 0;">
+                        <h1 style="color: white; margin: 0; font-size: 24px;">🔐 Réinitialisation du mot de passe</h1>
+                    </div>
+                    <div style="background: #f9f9f9; padding: 30px; border-radius: 0 0 10px 10px;">
+                        <p style="font-size: 18px; color: #333; margin-bottom: 20px;">Bonjour <strong>{user.nom_complet}</strong>,</p>
+                        
+                        <p style="color: #666; line-height: 1.6;">Vous avez demandé la réinitialisation de votre mot de passe sur Prépa Concours CI.</p>
+                        
+                        <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #ff6600;">
+                            <h3 style="color: #ff6600; margin-top: 0;">Vos codes de réinitialisation :</h3>
+                            <p style="color: #333; font-family: monospace; background: #f0f0f0; padding: 10px; border-radius: 4px; word-break: break-all;">
+                                <strong>UID :</strong> {uid}<br><br>
+                                <strong>Token :</strong> {token}
+                            </p>
+                        </div>
+                        
+                        <p style="color: #666; line-height: 1.6;">Ouvrez l'application Prépa Concours CI et utilisez ces codes pour définir votre nouveau mot de passe.</p>
+                        
+                        <div style="background: #fff3cd; padding: 15px; border-radius: 8px; margin: 20px 0;">
+                            <p style="color: #856404; margin: 0; font-size: 14px;">
+                                ⚠️ Si vous n'êtes pas à l'origine de cette demande, ignorez simplement cet email.<br>
+                                Ce lien expire dans <strong>24 heures</strong>.
+                            </p>
+                        </div>
+                        
+                        <div style="text-align: center; margin: 30px 0;">
+                            <p style="color: #ff6600; font-weight: bold;">L'équipe Prépa Concours CI</p>
+                        </div>
+                    </div>
+                </div>
+                """
+                
+                send_email(subject, message, [user.email], html_message=html_message)
+                print(f"[EMAIL ENVOYÉ] Email de réinitialisation envoyé à {user.email}")
+                
+            except Exception as e:
+                print(f"[ERREUR EMAIL] Impossible d'envoyer l'email de réinitialisation : {e}")
+                return Response({'detail': 'Erreur lors de l\'envoi de l\'email. Veuillez réessayer.'}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            
+            return Response({'detail': 'Si un compte existe avec cet email, un lien de réinitialisation a été envoyé.'}, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
 class PasswordResetConfirmView(APIView):
     permission_classes = [permissions.AllowAny]
     def post(self, request):
-        serializer = PasswordResetConfirmSerializer(data=request.data)
-        if serializer.is_valid():
-            uid = request.query_params.get('uid')
-            token = serializer.validated_data['token']
-            mot_de_passe = serializer.validated_data['mot_de_passe']
-            try:
-                uid_int = force_str(urlsafe_base64_decode(uid))
-                user = Utilisateur.objects.get(pk=uid_int)
-            except (TypeError, ValueError, OverflowError, Utilisateur.DoesNotExist):
-                return Response({'detail': 'Lien invalide.'}, status=status.HTTP_400_BAD_REQUEST)
-            if not default_token_generator.check_token(user, token):
-                return Response({'detail': 'Token invalide ou expiré.'}, status=status.HTTP_400_BAD_REQUEST)
-            user.set_password(mot_de_passe)
-            user.save()
-            return Response({'detail': 'Mot de passe réinitialisé avec succès.'}, status=status.HTTP_200_OK)
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+        # Accepter uid depuis body ou query params
+        uid = request.data.get('uid') or request.query_params.get('uid')
+        token = request.data.get('token')
+        new_password = request.data.get('new_password') or request.data.get('mot_de_passe')
+        
+        if not uid or not token or not new_password:
+            return Response({'detail': 'UID, token et nouveau mot de passe requis.'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        try:
+            uid_int = force_str(urlsafe_base64_decode(uid))
+            user = Utilisateur.objects.get(pk=uid_int)
+        except (TypeError, ValueError, OverflowError, Utilisateur.DoesNotExist):
+            return Response({'detail': 'Lien invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        if not default_token_generator.check_token(user, token):
+            return Response({'detail': 'Token invalide ou expiré.'}, status=status.HTTP_400_BAD_REQUEST)
+        
+        user.set_password(new_password)
+        user.save()
+        return Response({'detail': 'Mot de passe réinitialisé avec succès.'}, status=status.HTTP_200_OK)
 
 from .utils import notify_ip_reset
 
