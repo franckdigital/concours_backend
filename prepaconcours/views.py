@@ -2481,13 +2481,18 @@ class PasswordResetView(APIView):
             
             token = default_token_generator.make_token(user)
             uid = urlsafe_base64_encode(force_bytes(user.pk))
+            uid_str = str(uid).strip() if uid is not None else ''
+            if not uid_str:
+                uid_str = str(user.pk)
+            if uid_str.lower() in {'na', 'n/a'}:
+                uid_str = str(user.pk)
             
             # Envoyer l'email de réinitialisation
             try:
                 from .utils import send_email
                 
                 # Lien de réinitialisation (vers une page web ou deep link mobile)
-                reset_link = f"https://prepa-concours.ci/reset-password?uid={uid}&token={token}"
+                reset_link = f"https://prepa-concours.ci/reset-password?uid={uid_str}&token={token}"
                 
                 subject = "Réinitialisation de votre mot de passe - Prépa Concours CI"
                 message = f"""Bonjour {user.nom_complet},
@@ -2495,7 +2500,7 @@ class PasswordResetView(APIView):
 Vous avez demandé la réinitialisation de votre mot de passe sur Prépa Concours CI.
 
 Voici vos informations de réinitialisation :
-- Code UID : {uid}
+- Code UID : {uid_str}
 - Token : {token}
 
 Utilisez ces codes dans l'application pour définir votre nouveau mot de passe.
@@ -2519,7 +2524,7 @@ L'équipe Prépa Concours CI"""
                         <div style="background: white; padding: 20px; border-radius: 8px; margin: 20px 0; border-left: 4px solid #ff6600;">
                             <h3 style="color: #ff6600; margin-top: 0;">Vos codes de réinitialisation :</h3>
                             <p style="color: #333; font-family: monospace; background: #f0f0f0; padding: 10px; border-radius: 4px; word-break: break-all;">
-                                <strong>UID :</strong> {uid}<br><br>
+                                <strong>UID :</strong> {uid_str}<br><br>
                                 <strong>Token :</strong> {token}
                             </p>
                         </div>

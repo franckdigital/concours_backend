@@ -59,7 +59,7 @@ class Command(BaseCommand):
                 'code': 'premium',
                 'nom': 'Plan Premium',
                 'description': 'Accès illimité à tous les concours avec statistiques avancées et support prioritaire',
-                'prix': 5000,
+                'prix': 100,
                 'duree': '1_mois',
                 'questions_par_jour': 0,  # Illimité
                 'examens_blancs_par_mois': 0,  # Illimité
@@ -83,7 +83,7 @@ class Command(BaseCommand):
                 'code': 'annuel',
                 'nom': 'Plan Annuel',
                 'description': 'Meilleure valeur ! Accès illimité pendant 1 an avec toutes les fonctionnalités VIP',
-                'prix': 100000,
+                'prix': 100,
                 'duree': '12_mois',
                 'questions_par_jour': 0,  # Illimité
                 'examens_blancs_par_mois': 0,  # Illimité
