@@ -39,6 +39,8 @@ from .views import (
 from .views_auth import login_view, profile_view
 # Import des vues IA
 from .views_ai import ai_chat
+# Import des vues push notifications
+from .views_push import AppVersionCheckView, RegisterPushTokenView, SendUpdateNotificationView
 # Import des vues d'évaluation par matière
 from quiz.views_evaluation import (
     evaluation_stats, matiere_evaluation_stats, create_matiere_evaluation,
@@ -160,5 +162,10 @@ urlpatterns = [
     # Endpoints CinetPay (webhook et retour)
     path('paiement/webhook/', cinetpay_webhook, name='cinetpay_webhook'),
     path('paiement/retour/', cinetpay_retour, name='cinetpay_retour'),
+    
+    # Endpoints pour les notifications push et mises à jour app
+    path('app-version/', AppVersionCheckView.as_view(), name='app_version_check'),
+    path('register-push-token/', RegisterPushTokenView.as_view(), name='register_push_token'),
+    path('admin/send-update-notification/', SendUpdateNotificationView.as_view(), name='send_update_notification'),
     
 ]
