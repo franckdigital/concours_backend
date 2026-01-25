@@ -683,7 +683,8 @@ class PlanSerializer(serializers.ModelSerializer):
             'mode_classique', 'mode_chronometre',
             'statistiques_basiques', 'statistiques_avancees',
             'corrections_detaillees', 'support_email', 'support_prioritaire', 'support_vip',
-            'export_pdf', 'est_actif', 'est_populaire', 'ordre_affichage'
+            'export_pdf', 'acces_second_tour_ena', 'preparation_orale',
+            'est_actif', 'est_populaire', 'ordre_affichage'
         ]
 
 

@@ -9,24 +9,26 @@ class Command(BaseCommand):
         plans_data = [
             {
                 'code': 'test',
-                'nom': 'Plan Test',
-                'description': 'Essayez gratuitement pendant 24 heures - 100 questions max',
+                'nom': 'Plan Test Gratuit',
+                'description': 'Essayez gratuitement pendant 7 jours avec les avantages du plan basique',
                 'prix': 0,
-                'duree': '24h',
-                'questions_par_jour': 100,  # 100 questions max cumulées
-                'examens_blancs_par_mois': 0,  # Pas d'examens blancs
-                'acces_ena': True,  # Accès ENA uniquement
-                'acces_fonction_publique': False,  # Pas d'accès FP
+                'duree': '7_jours',
+                'questions_par_jour': 200,  # Même quota que basique
+                'examens_blancs_par_mois': 2,  # Même que basique
+                'acces_ena': True,  # Accès ENA
+                'acces_fonction_publique': True,  # Accès FP comme basique
                 'acces_tous_concours': False,  # Pas tous concours
-                'mode_classique': True,  # Mode classique uniquement
-                'mode_chronometre': False,  # Pas de mode chronomètre
-                'statistiques_basiques': False,  # Pas de statistiques
-                'statistiques_avancees': False,  # Pas de statistiques
+                'mode_classique': True,  # Mode classique
+                'mode_chronometre': True,  # Mode chronomètre comme basique
+                'statistiques_basiques': True,  # Statistiques basiques comme basique
+                'statistiques_avancees': False,  # Pas de statistiques avancées
                 'corrections_detaillees': False,  # Pas de corrections détaillées
-                'support_email': False,  # Pas de support
+                'support_email': True,  # Support email comme basique
                 'support_prioritaire': False,
                 'support_vip': False,
                 'export_pdf': False,
+                'acces_second_tour_ena': False,
+                'preparation_orale': False,
                 'est_actif': True,
                 'est_populaire': False,
                 'ordre_affichage': 1,
@@ -35,7 +37,7 @@ class Command(BaseCommand):
                 'code': 'basique',
                 'nom': 'Plan Basique',
                 'description': 'Accès aux quiz ENA et Fonction Publique avec statistiques de base',
-                'prix': 100,
+                'prix': 2000,
                 'duree': '1_mois',
                 'questions_par_jour': 200,
                 'examens_blancs_par_mois': 2,
@@ -51,6 +53,8 @@ class Command(BaseCommand):
                 'support_prioritaire': False,
                 'support_vip': False,
                 'export_pdf': False,
+                'acces_second_tour_ena': False,
+                'preparation_orale': False,
                 'est_actif': True,
                 'est_populaire': False,
                 'ordre_affichage': 2,
@@ -58,8 +62,8 @@ class Command(BaseCommand):
             {
                 'code': 'premium',
                 'nom': 'Plan Premium',
-                'description': 'Accès illimité à tous les concours avec statistiques avancées et support prioritaire',
-                'prix': 100,
+                'description': 'Accès illimité à tous les concours, contenus second tour ENA et préparation orale',
+                'prix': 5000,
                 'duree': '1_mois',
                 'questions_par_jour': 0,  # Illimité
                 'examens_blancs_par_mois': 0,  # Illimité
@@ -75,6 +79,8 @@ class Command(BaseCommand):
                 'support_prioritaire': True,
                 'support_vip': False,
                 'export_pdf': False,
+                'acces_second_tour_ena': True,
+                'preparation_orale': True,
                 'est_actif': True,
                 'est_populaire': True,  # Badge "Populaire"
                 'ordre_affichage': 3,
@@ -82,8 +88,8 @@ class Command(BaseCommand):
             {
                 'code': 'annuel',
                 'nom': 'Plan Annuel',
-                'description': 'Meilleure valeur ! Accès illimité pendant 1 an avec toutes les fonctionnalités VIP',
-                'prix': 100,
+                'description': 'Meilleure valeur ! Accès illimité pendant 1 an avec contenus second tour ENA, préparation orale et toutes les fonctionnalités VIP',
+                'prix': 50000,
                 'duree': '12_mois',
                 'questions_par_jour': 0,  # Illimité
                 'examens_blancs_par_mois': 0,  # Illimité
@@ -99,6 +105,8 @@ class Command(BaseCommand):
                 'support_prioritaire': True,
                 'support_vip': True,
                 'export_pdf': True,
+                'acces_second_tour_ena': True,
+                'preparation_orale': True,
                 'est_actif': True,
                 'est_populaire': False,
                 'ordre_affichage': 4,
@@ -115,15 +123,15 @@ class Command(BaseCommand):
             )
             if created:
                 created_count += 1
-                self.stdout.write(self.style.SUCCESS(f'✅ Plan créé: {plan.nom}'))
+                self.stdout.write(self.style.SUCCESS(f'[OK] Plan cree: {plan.nom}'))
             else:
                 updated_count += 1
-                self.stdout.write(self.style.WARNING(f'🔄 Plan mis à jour: {plan.nom}'))
+                self.stdout.write(self.style.WARNING(f'[MAJ] Plan mis a jour: {plan.nom}'))
 
         self.stdout.write('')
-        self.stdout.write(self.style.SUCCESS(f'Terminé ! {created_count} plans créés, {updated_count} plans mis à jour.'))
+        self.stdout.write(self.style.SUCCESS(f'Termine ! {created_count} plans crees, {updated_count} plans mis a jour.'))
         self.stdout.write('')
-        self.stdout.write('📋 Récapitulatif des plans:')
+        self.stdout.write('Recapitulatif des plans:')
         for plan in Plan.objects.all().order_by('ordre_affichage'):
-            questions = 'Illimité' if plan.questions_par_jour == 0 else f'{plan.questions_par_jour}/jour'
+            questions = 'Illimite' if plan.questions_par_jour == 0 else f'{plan.questions_par_jour}/jour'
             self.stdout.write(f'   - {plan.nom}: {plan.prix} FCFA ({plan.get_duree_display()}) - {questions}')

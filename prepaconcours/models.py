@@ -1131,6 +1131,10 @@ class Plan(models.Model):
     support_vip = models.BooleanField(default=False)
     export_pdf = models.BooleanField(default=False)
     
+    # Fonctionnalités Premium/Annuel
+    acces_second_tour_ena = models.BooleanField(default=False, help_text="Accès aux contenus pédagogiques du second tour ENA")
+    preparation_orale = models.BooleanField(default=False, help_text="Préparation à l'oral via sessions Zoom ou en présentiel")
+    
     # Métadonnées
     est_actif = models.BooleanField(default=True)
     est_populaire = models.BooleanField(default=False, help_text="Afficher le badge 'Populaire'")
