@@ -5296,7 +5296,7 @@ class PaiementViewSet(viewsets.ViewSet):
             'PAYDUNYA-PRIVATE-KEY': PAYDUNYA_PRIVATE_KEY,
             'PAYDUNYA-TOKEN': PAYDUNYA_TOKEN
         }
-        paydunya.debug = False  # Mode production
+        paydunya.debug = True  # Mode test (même en production pour le moment)
         
         # Configuration du magasin
         store = Store(
@@ -5405,7 +5405,7 @@ class PaiementViewSet(viewsets.ViewSet):
             'PAYDUNYA-PRIVATE-KEY': PAYDUNYA_PRIVATE_KEY,
             'PAYDUNYA-TOKEN': PAYDUNYA_TOKEN
         }
-        paydunya.debug = False  # Mode production
+        paydunya.debug = True  # Mode test (même en production pour le moment)
         
         # Créer une instance de facture pour vérification
         invoice = Invoice()
@@ -5532,7 +5532,7 @@ def paydunya_webhook(request):
         'PAYDUNYA-PRIVATE-KEY': PAYDUNYA_PRIVATE_KEY,
         'PAYDUNYA-TOKEN': PAYDUNYA_TOKEN
     }
-    paydunya.debug = False  # Mode production
+    paydunya.debug = True  # Mode test (même en production pour le moment)
     
     try:
         invoice = Invoice()
