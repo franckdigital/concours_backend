@@ -5339,32 +5339,38 @@ class PaiementViewSet(viewsets.ViewSet):
             
             logger.info(f"[PAYDUNYA] Création facture: {successful}")
             logger.info(f"[PAYDUNYA] Réponse: {response}")
+            logger.info(f"[PAYDUNYA] Type de réponse: {type(response)}")
             
             if successful:
-                # Succès - Mise à jour de la transaction
-                transaction.payment_token = response.get('token', '')
-                transaction.payment_url = response.get('response_text', '')
-                transaction.paydunya_response = response
+                # Succès - La réponse est généralement une URL de paiement
+                payment_url = response if isinstance(response, str) else response.get('response_text', '')
+                token = invoice.token if hasattr(invoice, 'token') else ''
+                
+                # Mise à jour de la transaction
+                transaction.payment_token = token
+                transaction.payment_url = payment_url
+                transaction.paydunya_response = response if not isinstance(response, str) else {'url': response}
                 transaction.save()
                 
                 return Response({
                     'success': True,
                     'transaction_id': transaction_id,
-                    'payment_url': response.get('response_text', ''),
-                    'payment_token': response.get('token', ''),
+                    'payment_url': payment_url,
+                    'payment_token': token,
                     'montant': plan.prix,
                     'plan': plan.nom
                 })
             else:
                 # Erreur Paydunya
+                error_msg = response if isinstance(response, str) else response.get('description', 'Erreur lors de l\'initiation du paiement Paydunya')
                 transaction.statut = 'failed'
-                transaction.paydunya_response = response
+                transaction.paydunya_response = response if not isinstance(response, str) else {'error': response}
                 transaction.save()
                 
                 return Response({
                     'success': False,
-                    'detail': response.get('description', 'Erreur lors de l\'initiation du paiement Paydunya'),
-                    'code': response.get('status', 'error')
+                    'detail': error_msg,
+                    'code': 'error'
                 }, status=400)
                 
         except Exception as e:
