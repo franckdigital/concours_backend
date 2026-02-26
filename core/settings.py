@@ -59,10 +59,10 @@ DEFAULT_FROM_EMAIL = 'votre_email@gmail.com'
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 
 # Configuration Paydunya
-PAYDUNYA_MASTER_KEY = os.environ.get('PAYDUNYA_MASTER_KEY', 'DV0GT97i-JTa5-8qhD-VLis-T9pDPXww2g7h')
-PAYDUNYA_PUBLIC_KEY = os.environ.get('PAYDUNYA_PUBLIC_KEY', 'test_public_ZcV7JAgfn1WXADxnPBZXSGzfG95')
-PAYDUNYA_PRIVATE_KEY = os.environ.get('PAYDUNYA_PRIVATE_KEY', 'test_private_oJp9lWIuzdNb8prsPJ0UswV1fVi')
-PAYDUNYA_TOKEN = os.environ.get('PAYDUNYA_TOKEN', 'dzkAtJbzSjMqA0GNe8wR')
+PAYDUNYA_MASTER_KEY = os.environ.get('PAYDUNYA_MASTER_KEY', 'live_public_f00sRDYrl1xPpjK4CSDB897dHBC')
+PAYDUNYA_PUBLIC_KEY = os.environ.get('PAYDUNYA_PUBLIC_KEY', 'live_public_f00sRDYrl1xPpjK4CSDB897dHBC')
+PAYDUNYA_PRIVATE_KEY = os.environ.get('PAYDUNYA_PRIVATE_KEY', 'live_private_dpb22BpZ258B5xELNBXifbieQA7')
+PAYDUNYA_TOKEN = os.environ.get('PAYDUNYA_TOKEN', 'q6fBc1Ax6ZuIpbfySdGt')
 
 # Configuration CinetPay (commenté pour migration vers Paydunya)
 # CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '146568214666e323728ed8f0.52747552')
@@ -149,7 +149,6 @@ SIMPLE_JWT = {
     'SLIDING_TOKEN_REFRESH_EXP_CLAIM': 'refresh_exp',
     'SLIDING_TOKEN_LIFETIME': timedelta(minutes=60),  # Augmenté à 60 minutes
     'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=30),  # Augmenté à 30 jours
-    
     # Personnalisation des sérialiseurs
     'TOKEN_OBTAIN_SERIALIZER': 'prepaconcours.serializers.CustomTokenObtainPairSerializer',
     'TOKEN_REFRESH_SERIALIZER': 'rest_framework_simplejwt.serializers.TokenRefreshSerializer',
@@ -288,12 +287,11 @@ SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False  # Doit être False pour permettre l'accès depuis JavaScript
-CSRF_COOKIE_SECURE = False  # Mettez à True en production avec HTTPS
+CSRF_COOKIE_SECURE = True  # Mode production avec HTTPS
 
 # En production, utilisez des cookies sécurisés
 # CSRF_COOKIE_SECURE = True
 # SESSION_COOKIE_SECURE = True
-
 
 USE_I18N = True
 
