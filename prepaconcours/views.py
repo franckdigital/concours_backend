@@ -5317,7 +5317,7 @@ class PaiementViewSet(viewsets.ViewSet):
             quantity=1,
             unit_price=str(plan.prix),
             total_price=str(plan.prix),
-            description=f"Accès {plan.duree_display} à la plateforme Prépa Concours"
+            description=f"Accès {plan.get_duree_display()} à la plateforme Prépa Concours"
         )
         invoice.add_items([item])
         
