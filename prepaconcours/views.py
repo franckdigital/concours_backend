@@ -5111,11 +5111,17 @@ import requests
 import hashlib
 from django.conf import settings
 
-# Configuration CinetPay depuis settings.py
-CINETPAY_API_KEY = settings.CINETPAY_API_KEY
-CINETPAY_SITE_ID = settings.CINETPAY_SITE_ID
-CINETPAY_SECRET_KEY = settings.CINETPAY_SECRET_KEY
-CINETPAY_BASE_URL = "https://api-checkout.cinetpay.com/v2"
+# Configuration Paydunya depuis settings.py
+PAYDUNYA_MASTER_KEY = settings.PAYDUNYA_MASTER_KEY
+PAYDUNYA_PUBLIC_KEY = settings.PAYDUNYA_PUBLIC_KEY
+PAYDUNYA_PRIVATE_KEY = settings.PAYDUNYA_PRIVATE_KEY
+PAYDUNYA_TOKEN = settings.PAYDUNYA_TOKEN
+
+# Configuration CinetPay (commenté pour migration vers Paydunya)
+# CINETPAY_API_KEY = settings.CINETPAY_API_KEY
+# CINETPAY_SITE_ID = settings.CINETPAY_SITE_ID
+# CINETPAY_SECRET_KEY = settings.CINETPAY_SECRET_KEY
+# CINETPAY_BASE_URL = "https://api-checkout.cinetpay.com/v2"
 
 
 class PlanViewSet(viewsets.ReadOnlyModelViewSet):
@@ -5188,12 +5194,12 @@ class TransactionViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 class PaiementViewSet(viewsets.ViewSet):
-    """ViewSet pour gérer les paiements CinetPay"""
+    """ViewSet pour gérer les paiements Paydunya"""
     permission_classes = [permissions.IsAuthenticated]
     
     @action(detail=False, methods=['post'])
     def initier(self, request):
-        """Initie un paiement CinetPay pour un plan d'abonnement"""
+        """Initie un paiement Paydunya pour un plan d'abonnement"""
         serializer = InitierPaiementSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         
@@ -5214,7 +5220,7 @@ class PaiementViewSet(viewsets.ViewSet):
                     'detail': 'Vous avez déjà utilisé votre période d\'essai gratuite. Veuillez choisir un autre plan.'
                 }, status=400)
             
-            # Créer directement l'abonnement sans passer par CinetPay
+            # Créer directement l'abonnement sans passer par Paydunya
             from datetime import timedelta
             from django.utils import timezone
             
@@ -5280,91 +5286,89 @@ class PaiementViewSet(viewsets.ViewSet):
             telephone=telephone
         )
         
-        # Préparer les données pour CinetPay (champs minimaux requis)
-        cinetpay_data = {
-            "apikey": CINETPAY_API_KEY,
-            "site_id": CINETPAY_SITE_ID,
-            "transaction_id": transaction_id,
-            "amount": plan.prix,
-            "currency": "XOF",
-            "description": f"Abonnement {plan.nom} - Prépa Concours",
-            "customer_name": request.user.nom_complet or request.user.email,
-            "customer_email": request.user.email,
-            "notify_url": "https://api-concours.numerix.digital/api/paiement/webhook/",
-            "return_url": "https://api-concours.numerix.digital/api/paiement/retour/",
-            "channels": "ALL",
-            "metadata": transaction_id
+        # Préparer les données pour Paydunya
+        import paydunya
+        from paydunya import Store, InvoiceItem, Invoice
+        
+        # Configuration Paydunya
+        paydunya.api_keys = {
+            'PAYDUNYA-MASTER-KEY': PAYDUNYA_MASTER_KEY,
+            'PAYDUNYA-PRIVATE-KEY': PAYDUNYA_PRIVATE_KEY,
+            'PAYDUNYA-TOKEN': PAYDUNYA_TOKEN
         }
+        paydunya.debug = True  # Mode test
+        
+        # Configuration du magasin
+        store = Store(
+            name='Prépa Concours CI',
+            tagline='La meilleure préparation pour vos concours',
+            postal_address='Côte d\'Ivoire',
+            phone_number='+22500000000',
+            website_url='https://prepa-concours.com',
+            email='contact@prepa-concours.com'
+        )
+        
+        # Créer la facture
+        invoice = Invoice(store)
+        
+        # Ajouter l'article (plan d'abonnement)
+        item = InvoiceItem(
+            name=f"Abonnement {plan.nom}",
+            quantity=1,
+            unit_price=str(plan.prix),
+            total_price=str(plan.prix),
+            description=f"Accès {plan.duree_display} à la plateforme Prépa Concours"
+        )
+        invoice.add_items([item])
+        
+        # Configuration de la facture
+        invoice.total_amount = plan.prix
+        invoice.description = f"Abonnement {plan.nom} - Prépa Concours"
+        invoice.callback_url = settings.PAYDUNYA_NOTIFY_URL
+        invoice.return_url = settings.PAYDUNYA_RETURN_URL
+        invoice.cancel_url = settings.PAYDUNYA_CANCEL_URL
         
         try:
             # Log des données envoyées (masquer les infos sensibles)
-            logger.info(f"[CINETPAY] URL: {CINETPAY_BASE_URL}/payment")
-            logger.info(f"[CINETPAY] API_KEY: {CINETPAY_API_KEY[:10]}...")
-            logger.info(f"[CINETPAY] SITE_ID: {CINETPAY_SITE_ID}")
-            logger.info(f"[CINETPAY] Transaction ID: {transaction_id}")
-            logger.info(f"[CINETPAY] Montant: {plan.prix}")
+            logger.info(f"[PAYDUNYA] Transaction ID: {transaction_id}")
+            logger.info(f"[PAYDUNYA] Montant: {plan.prix}")
+            logger.info(f"[PAYDUNYA] Plan: {plan.nom}")
             
-            # Appel à l'API CinetPay
-            response = requests.post(
-                f"{CINETPAY_BASE_URL}/payment",
-                json=cinetpay_data,
-                headers={"Content-Type": "application/json"},
-                timeout=30
-            )
+            # Créer la facture Paydunya
+            successful, response = invoice.create()
             
-            logger.info(f"[CINETPAY] Status code: {response.status_code}")
-            logger.info(f"[CINETPAY] Réponse brute: {response.text[:500] if response.text else 'VIDE'}")
+            logger.info(f"[PAYDUNYA] Création facture: {successful}")
+            logger.info(f"[PAYDUNYA] Réponse: {response}")
             
-            # Vérifier si la réponse est vide
-            if not response.text:
-                transaction.statut = 'failed'
-                transaction.save()
-                return Response({'detail': 'CinetPay a retourné une réponse vide'}, status=502)
-            
-            try:
-                result = response.json()
-            except ValueError as json_err:
-                logger.error(f"[CINETPAY] Erreur JSON: {json_err}, Réponse: {response.text[:200]}")
-                transaction.statut = 'failed'
-                transaction.save()
-                return Response({'detail': 'Réponse CinetPay invalide'}, status=502)
-            
-            logger.info(f"[CINETPAY] Réponse initiation: {result}")
-            
-            if result.get('code') == '201':
+            if successful:
                 # Succès - Mise à jour de la transaction
-                payment_data = result.get('data', {})
-                transaction.payment_token = payment_data.get('payment_token')
-                transaction.payment_url = payment_data.get('payment_url')
-                transaction.cinetpay_response = result
+                transaction.payment_token = response.get('token', '')
+                transaction.payment_url = response.get('response_text', '')
+                transaction.paydunya_response = response
                 transaction.save()
                 
                 return Response({
                     'success': True,
                     'transaction_id': transaction_id,
-                    'payment_url': payment_data.get('payment_url'),
-                    'payment_token': payment_data.get('payment_token'),
+                    'payment_url': response.get('response_text', ''),
+                    'payment_token': response.get('token', ''),
                     'montant': plan.prix,
                     'plan': plan.nom
                 })
             else:
-                # Erreur CinetPay
+                # Erreur Paydunya
                 transaction.statut = 'failed'
-                transaction.cinetpay_response = result
+                transaction.paydunya_response = response
                 transaction.save()
                 
                 return Response({
                     'success': False,
-                    'detail': result.get('message', 'Erreur lors de l\'initiation du paiement'),
-                    'code': result.get('code')
+                    'detail': response.get('description', 'Erreur lors de l\'initiation du paiement Paydunya'),
+                    'code': response.get('status', 'error')
                 }, status=400)
                 
-        except requests.exceptions.Timeout:
-            transaction.statut = 'failed'
-            transaction.save()
-            return Response({'detail': 'Timeout lors de la connexion à CinetPay'}, status=504)
         except Exception as e:
-            logger.error(f"[CINETPAY] Erreur initiation: {str(e)}")
+            logger.error(f"[PAYDUNYA] Erreur initiation: {str(e)}")
             transaction.statut = 'failed'
             transaction.save()
             return Response({'detail': f'Erreur: {str(e)}'}, status=500)
@@ -5385,46 +5389,57 @@ class PaiementViewSet(viewsets.ViewSet):
         except Transaction.DoesNotExist:
             return Response({'detail': 'Transaction non trouvée'}, status=404)
         
-        # Vérifier le statut auprès de CinetPay
-        check_data = {
-            "apikey": CINETPAY_API_KEY,
-            "site_id": CINETPAY_SITE_ID,
-            "transaction_id": transaction_id
+        # Vérifier le statut auprès de Paydunya
+        import paydunya
+        from paydunya import Invoice
+        
+        # Configuration Paydunya
+        paydunya.api_keys = {
+            'PAYDUNYA-MASTER-KEY': PAYDUNYA_MASTER_KEY,
+            'PAYDUNYA-PRIVATE-KEY': PAYDUNYA_PRIVATE_KEY,
+            'PAYDUNYA-TOKEN': PAYDUNYA_TOKEN
         }
+        paydunya.debug = True  # Mode test
+        
+        # Créer une instance de facture pour vérification
+        invoice = Invoice()
         
         try:
-            response = requests.post(
-                f"{CINETPAY_BASE_URL}/payment/check",
-                json=check_data,
-                headers={"Content-Type": "application/json"},
-                timeout=30
-            )
+            # Récupérer le token de la transaction Paydunya
+            token = transaction.payment_token
+            if not token:
+                return Response({
+                    'success': False,
+                    'detail': 'Token de transaction Paydunya manquant'
+                }, status=400)
             
-            result = response.json()
-            logger.info(f"[CINETPAY] Vérification {transaction_id}: {result}")
+            # Vérifier le statut de la transaction
+            successful, response = invoice.confirm(token)
             
-            if result.get('code') == '00':
-                data = result.get('data', {})
-                status = data.get('status')
+            logger.info(f"[PAYDUNYA] Vérification {transaction_id}: {successful}")
+            logger.info(f"[PAYDUNYA] Réponse: {response}")
+            
+            if successful:
+                status = response.get('status', '')
                 
-                if status == 'ACCEPTED':
-                    # Paiement accepté - Activer l'abonnement
-                    self._activer_abonnement(transaction, data)
+                if status == 'completed':
+                    # Paiement complété - Activer l'abonnement
+                    self._activer_abonnement(transaction, response)
                     return Response({
                         'success': True,
                         'statut': 'success',
                         'message': 'Paiement confirmé, abonnement activé'
                     })
-                elif status == 'REFUSED':
+                elif status == 'cancelled':
                     transaction.statut = 'failed'
-                    transaction.cinetpay_response = result
+                    transaction.paydunya_response = response
                     transaction.save()
                     return Response({
                         'success': False,
                         'statut': 'failed',
-                        'message': 'Paiement refusé'
+                        'message': 'Paiement annulé'
                     })
-                else:
+                else:  # pending
                     return Response({
                         'success': False,
                         'statut': 'pending',
@@ -5433,14 +5448,14 @@ class PaiementViewSet(viewsets.ViewSet):
             else:
                 return Response({
                     'success': False,
-                    'detail': result.get('message', 'Erreur de vérification')
+                    'detail': response.get('description', 'Erreur de vérification Paydunya')
                 }, status=400)
                 
         except Exception as e:
-            logger.error(f"[CINETPAY] Erreur vérification: {str(e)}")
+            logger.error(f"[PAYDUNYA] Erreur vérification: {str(e)}")
             return Response({'detail': f'Erreur: {str(e)}'}, status=500)
     
-    def _activer_abonnement(self, transaction, cinetpay_data):
+    def _activer_abonnement(self, transaction, paydunya_data):
         """Active l'abonnement après paiement réussi"""
         from datetime import timedelta
         
@@ -5471,9 +5486,9 @@ class PaiementViewSet(viewsets.ViewSet):
         transaction.abonnement = abonnement
         transaction.statut = 'success'
         transaction.date_paiement = timezone.now()
-        transaction.methode_paiement = cinetpay_data.get('payment_method', '')
-        transaction.cinetpay_transaction_id = cinetpay_data.get('cpm_trans_id', '')
-        transaction.cinetpay_response = cinetpay_data
+        transaction.methode_paiement = paydunya_data.get('payment_method', 'paydunya')
+        transaction.paydunya_transaction_id = paydunya_data.get('transaction_id', '')
+        transaction.paydunya_response = paydunya_data
         transaction.save()
         
         logger.info(f"[ABONNEMENT] Activé pour {transaction.utilisateur.email} - Plan: {plan.nom}")
@@ -5481,81 +5496,152 @@ class PaiementViewSet(viewsets.ViewSet):
 
 @api_view(['POST'])
 @permission_classes([permissions.AllowAny])
-def cinetpay_webhook(request):
-    """Webhook appelé par CinetPay pour notifier le statut du paiement"""
-    logger.info(f"[CINETPAY WEBHOOK] Données reçues: {request.data}")
+def paydunya_webhook(request):
+    """Webhook appelé par Paydunya pour notifier le statut du paiement"""
+    logger.info(f"[PAYDUNYA WEBHOOK] Données reçues: {request.data}")
     
-    # Récupérer les données du webhook
-    cpm_trans_id = request.data.get('cpm_trans_id')
-    cpm_site_id = request.data.get('cpm_site_id')
-    cpm_trans_status = request.data.get('cpm_trans_status')
-    cpm_custom = request.data.get('cpm_custom')  # Souvent alimenté par "metadata"
+    # Récupérer les données du webhook Paydunya
+    token = request.data.get('token')
+    status = request.data.get('status')
+    transaction_hash = request.data.get('hash')
     
-    # Selon les implémentations, l'ID de transaction peut arriver sous différents champs.
-    transaction_id = cpm_custom or request.data.get('transaction_id') or request.data.get('cpm_trans_id')
-    
-    if not transaction_id:
-        logger.warning("[CINETPAY WEBHOOK] Identifiant de transaction manquant (cpm_custom/transaction_id/cpm_trans_id)")
-        # Répondre 200 pour éviter les retries/bad gateway côté CinetPay, tout en loggant.
-        return Response({'status': 'ok', 'message': 'transaction_id manquant'}, status=200)
+    if not token:
+        logger.warning("[PAYDUNYA WEBHOOK] Token de facture manquant")
+        return Response({'status': 'ok', 'message': 'token manquant'}, status=200)
     
     try:
-        transaction = Transaction.objects.get(transaction_id=transaction_id)
+        # Chercher la transaction par token
+        transaction = Transaction.objects.get(payment_token=token)
     except Transaction.DoesNotExist:
-        logger.error(f"[CINETPAY WEBHOOK] Transaction non trouvée: {transaction_id}")
-        # Idem: 200 pour éviter les retries; on loggue et on sort.
+        logger.error(f"[PAYDUNYA WEBHOOK] Transaction non trouvée pour le token: {token}")
         return Response({'status': 'ok', 'message': 'Transaction non trouvée'}, status=200)
     
-    # Vérifier le statut auprès de CinetPay pour confirmer
-    check_data = {
-        "apikey": CINETPAY_API_KEY,
-        "site_id": CINETPAY_SITE_ID,
-        "transaction_id": transaction_id
+    # Vérifier le statut du paiement
+    import paydunya
+    from paydunya import Invoice
+    
+    # Configuration Paydunya
+    paydunya.api_keys = {
+        'PAYDUNYA-MASTER-KEY': PAYDUNYA_MASTER_KEY,
+        'PAYDUNYA-PRIVATE-KEY': PAYDUNYA_PRIVATE_KEY,
+        'PAYDUNYA-TOKEN': PAYDUNYA_TOKEN
     }
+    paydunya.debug = True
     
     try:
-        response = requests.post(
-            f"{CINETPAY_BASE_URL}/payment/check",
-            json=check_data,
-            headers={"Content-Type": "application/json"},
-            timeout=30
-        )
+        invoice = Invoice()
+        successful, response = invoice.confirm(token)
         
-        result = response.json()
-        
-        if result.get('code') == '00':
-            data = result.get('data', {})
-            status = data.get('status')
+        if successful and response.get('status') == 'completed' and transaction.statut != 'success':
+            # Activer l'abonnement
+            paiement_viewset = PaiementViewSet()
+            paiement_viewset._activer_abonnement(transaction, response)
+            logger.info(f"[PAYDUNYA WEBHOOK] Abonnement activé via webhook: {transaction.transaction_id}")
+        elif response.get('status') == 'cancelled':
+            transaction.statut = 'failed'
+            transaction.paydunya_response = response
+            transaction.save()
             
-            if status == 'ACCEPTED' and transaction.statut != 'success':
-                # Activer l'abonnement
-                paiement_viewset = PaiementViewSet()
-                paiement_viewset._activer_abonnement(transaction, data)
-                logger.info(f"[CINETPAY WEBHOOK] Abonnement activé via webhook: {transaction_id}")
-            elif status == 'REFUSED':
-                transaction.statut = 'failed'
-                transaction.cinetpay_response = result
-                transaction.save()
-                
     except Exception as e:
-        logger.error(f"[CINETPAY WEBHOOK] Erreur: {str(e)}")
+        logger.error(f"[PAYDUNYA WEBHOOK] Erreur: {str(e)}")
     
     return Response({'status': 'ok'})
 
 
+# Webhook CinetPay (commenté pour migration vers Paydunya)
+# @api_view(['POST'])
+# @permission_classes([permissions.AllowAny])
+# def cinetpay_webhook(request):
+#     """Webhook appelé par CinetPay pour notifier le statut du paiement"""
+#     logger.info(f"[CINETPAY WEBHOOK] Données reçues: {request.data}")
+#     
+#     # Récupérer les données du webhook
+#     cpm_trans_id = request.data.get('cpm_trans_id')
+#     cpm_site_id = request.data.get('cpm_site_id')
+#     cpm_trans_status = request.data.get('cpm_trans_status')
+#     cpm_custom = request.data.get('cpm_custom')  # Souvent alimenté par "metadata"
+#     
+#     # Selon les implémentations, l'ID de transaction peut arriver sous différents champs.
+#     transaction_id = cpm_custom or request.data.get('transaction_id') or request.data.get('cpm_trans_id')
+#     
+#     if not transaction_id:
+#         logger.warning("[CINETPAY WEBHOOK] Identifiant de transaction manquant (cpm_custom/transaction_id/cpm_trans_id)")
+#         # Répondre 200 pour éviter les retries/bad gateway côté CinetPay, tout en loggant.
+#         return Response({'status': 'ok', 'message': 'transaction_id manquant'}, status=200)
+#     
+#     try:
+#         transaction = Transaction.objects.get(transaction_id=transaction_id)
+#     except Transaction.DoesNotExist:
+#         logger.error(f"[CINETPAY WEBHOOK] Transaction non trouvée: {transaction_id}")
+#         # Idem: 200 pour éviter les retries; on loggue et on sort.
+#         return Response({'status': 'ok', 'message': 'Transaction non trouvée'}, status=200)
+#     
+#     # Vérifier le statut auprès de CinetPay pour confirmer
+#     check_data = {
+#         "apikey": CINETPAY_API_KEY,
+#         "site_id": CINETPAY_SITE_ID,
+#         "transaction_id": transaction_id
+#     }
+#     
+#     try:
+#         response = requests.post(
+#             f"{CINETPAY_BASE_URL}/payment/check",
+#             json=check_data,
+#             headers={"Content-Type": "application/json"},
+#             timeout=30
+#         )
+#         
+#         result = response.json()
+#         
+#         if result.get('code') == '00':
+#             data = result.get('data', {})
+#             status = data.get('status')
+#             
+#             if status == 'ACCEPTED' and transaction.statut != 'success':
+#                 # Activer l'abonnement
+#                 paiement_viewset = PaiementViewSet()
+#                 paiement_viewset._activer_abonnement(transaction, data)
+#                 logger.info(f"[CINETPAY WEBHOOK] Abonnement activé via webhook: {transaction_id}")
+#             elif status == 'REFUSED':
+#                 transaction.statut = 'failed'
+#                 transaction.cinetpay_response = result
+#                 transaction.save()
+#                 
+#     except Exception as e:
+#         logger.error(f"[CINETPAY WEBHOOK] Erreur: {str(e)}")
+#     
+#     return Response({'status': 'ok'})
+
+
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
-def cinetpay_retour(request):
-    """Page de retour après paiement CinetPay"""
-    transaction_id = request.GET.get('transaction_id')
+def paydunya_retour(request):
+    """Page de retour après paiement Paydunya"""
+    token = request.GET.get('token')
     
     # Rediriger vers l'app mobile avec le statut
     # En production, utiliser un deep link vers l'app
     return Response({
         'message': 'Paiement traité',
-        'transaction_id': transaction_id,
+        'token': token,
         'instruction': 'Vous pouvez fermer cette page et retourner à l\'application'
     })
+
+
+# Page de retour CinetPay (commenté pour migration vers Paydunya)
+# @api_view(['GET'])
+# @permission_classes([permissions.AllowAny])
+# def cinetpay_retour(request):
+#     """Page de retour après paiement CinetPay"""
+#     transaction_id = request.GET.get('transaction_id')
+#     
+#     # Rediriger vers l'app mobile avec le statut
+#     # En production, utiliser un deep link vers l'app
+#     return Response({
+#         'message': 'Paiement traité',
+#         'transaction_id': transaction_id,
+#         'instruction': 'Vous pouvez fermer cette page et retourner à l\'application'
+#     })
 
 
 @api_view(['POST'])

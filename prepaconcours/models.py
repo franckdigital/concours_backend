@@ -1202,16 +1202,19 @@ STATUT_TRANSACTION_CHOICES = [
 ]
 
 class Transaction(models.Model):
-    """Modèle pour suivre les transactions de paiement CinetPay"""
+    """Modèle pour suivre les transactions de paiement Paydunya"""
     utilisateur = models.ForeignKey(Utilisateur, on_delete=models.CASCADE, related_name='transactions')
     plan = models.ForeignKey(Plan, on_delete=models.PROTECT, related_name='transactions')
     abonnement = models.ForeignKey(Abonnement, on_delete=models.SET_NULL, null=True, blank=True, related_name='transactions')
     
-    # Informations CinetPay
+    # Informations Paydunya
     transaction_id = models.CharField(max_length=100, unique=True, help_text="ID unique de la transaction")
-    cinetpay_transaction_id = models.CharField(max_length=100, blank=True, null=True, help_text="ID CinetPay")
-    payment_token = models.CharField(max_length=255, blank=True, null=True)
-    payment_url = models.URLField(blank=True, null=True)
+    paydunya_transaction_id = models.CharField(max_length=100, blank=True, null=True, help_text="ID Paydunya")
+    payment_token = models.CharField(max_length=255, blank=True, null=True, help_text="Token de facture Paydunya")
+    payment_url = models.URLField(blank=True, null=True, help_text="URL de paiement Paydunya")
+    
+    # Informations CinetPay (conservées pour compatibilité)
+    # cinetpay_transaction_id = models.CharField(max_length=100, blank=True, null=True, help_text="ID CinetPay")
     
     # Montant et statut
     montant = models.IntegerField(help_text="Montant en FCFA")
@@ -1222,8 +1225,11 @@ class Transaction(models.Model):
     methode_paiement = models.CharField(max_length=50, blank=True, null=True, help_text="Mobile Money, Carte, etc.")
     telephone = models.CharField(max_length=20, blank=True, null=True)
     
-    # Réponse CinetPay
-    cinetpay_response = models.JSONField(blank=True, null=True)
+    # Réponse Paydunya
+    paydunya_response = models.JSONField(blank=True, null=True, help_text="Réponse de l'API Paydunya")
+    
+    # Réponse CinetPay (conservée pour compatibilité)
+    # cinetpay_response = models.JSONField(blank=True, null=True)
     
     # Dates
     date_creation = models.DateTimeField(auto_now_add=True)

@@ -58,19 +58,30 @@ DEFAULT_FROM_EMAIL = 'votre_email@gmail.com'
 # Configuration OpenAI
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 
-# Configuration CinetPay
-CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '146568214666e323728ed8f0.52747552')
-CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '105893574')
-CINETPAY_SECRET_KEY = os.environ.get('CINETPAY_SECRET_KEY', '67618823966461245c58501.39881973')
+# Configuration Paydunya
+PAYDUNYA_MASTER_KEY = os.environ.get('PAYDUNYA_MASTER_KEY', 'DV0GT97i-JTa5-8qhD-VLis-T9pDPXww2g7h')
+PAYDUNYA_PUBLIC_KEY = os.environ.get('PAYDUNYA_PUBLIC_KEY', 'test_public_ZcV7JAgfn1WXADxnPBZXSGzfG95')
+PAYDUNYA_PRIVATE_KEY = os.environ.get('PAYDUNYA_PRIVATE_KEY', 'test_private_oJp9lWIuzdNb8prsPJ0UswV1fVi')
+PAYDUNYA_TOKEN = os.environ.get('PAYDUNYA_TOKEN', 'dzkAtJbzSjMqA0GNe8wR')
+
+# Configuration CinetPay (commenté pour migration vers Paydunya)
+# CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '146568214666e323728ed8f0.52747552')
+# CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '105893574')
+# CINETPAY_SECRET_KEY = os.environ.get('CINETPAY_SECRET_KEY', '67618823966461245c58501.39881973')
 
 # URL de base de l'application (à configurer selon l'environnement)
 #APP_BASE_URL = os.environ.get('APP_BASE_URL', 'http://localhost:8000')
 APP_BASE_URL = os.environ.get('APP_BASE_URL', 'https://api-concours.numerix.digital')
 
-# URLs de callback CinetPay
-CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/payments/cinetpay/return'
-CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/cinetpay/notify'
-CINETPAY_CANCEL_URL = f'{APP_BASE_URL}/api/payments/cinetpay/cancel'
+# URLs de callback Paydunya
+PAYDUNYA_RETURN_URL = f'{APP_BASE_URL}/api/payments/paydunya/return'
+PAYDUNYA_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/paydunya/notify'
+PAYDUNYA_CANCEL_URL = f'{APP_BASE_URL}/api/payments/paydunya/cancel'
+
+# URLs de callback CinetPay (commenté pour migration vers Paydunya)
+# CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/payments/cinetpay/return'
+# CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/cinetpay/notify'
+# CINETPAY_CANCEL_URL = f'{APP_BASE_URL}/api/payments/cinetpay/cancel'
 
 # Configuration CORS - Mode permissif pour debug
 CORS_ALLOW_ALL_ORIGINS = True

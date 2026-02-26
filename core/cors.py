@@ -7,6 +7,22 @@ from datetime import timedelta
 from django.http import HttpResponseForbidden
 
 class CorsMiddleware(BaseCorsMiddleware):
+    def process_request(self, request):
+        """Traiter la requête OPTIONS immédiatement"""
+        if request.method == 'OPTIONS':
+            from django.http import HttpResponse
+            response = HttpResponse()
+            origin = request.META.get('HTTP_ORIGIN', 'http://localhost:5174')
+            
+            response['Access-Control-Allow-Origin'] = origin
+            response['Access-Control-Allow-Methods'] = 'DELETE, GET, OPTIONS, PATCH, POST, PUT'
+            response['Access-Control-Allow-Headers'] = 'accept, accept-encoding, authorization, content-type, dnt, origin, user-agent, x-csrftoken, x-requested-with'
+            response['Access-Control-Allow-Credentials'] = 'true'
+            response['Access-Control-Max-Age'] = '86400'
+            response.status_code = 200
+            return response
+        return None
+    
     def process_response(self, request, response):
         # Obtenir l'origine de la requête
         origin = request.META.get('HTTP_ORIGIN')
@@ -43,8 +59,12 @@ class CorsMiddleware(BaseCorsMiddleware):
             'https://api-concours.numerix.digital',
             'http://localhost:3000',
             'http://localhost:3001',
+            'http://localhost:5173',
+            'http://localhost:5174',
             'http://localhost:8000',
             'http://127.0.0.1:3000',
+            'http://127.0.0.1:5173',
+            'http://127.0.0.1:5174',
             'http://127.0.0.1:8000',
         ]
         

@@ -29,7 +29,9 @@ from .views import (
     check_questions_disponibles, debug_second_tour,
     # ViewSets pour les abonnements et paiements
     PlanViewSet, AbonnementViewSet, TransactionViewSet, PaiementViewSet,
-    cinetpay_webhook, cinetpay_retour,
+    paydunya_webhook, paydunya_retour,
+    # Webhooks CinetPay (commentés pour migration vers Paydunya)
+    # cinetpay_webhook, cinetpay_retour,
     # ViewSets pour Fonction Publique
     ConcoursFPViewSet, MatiereFPViewSet, CategorieFPViewSet, SousCategorieFPViewSet,
     DomaineFPViewSet, LeconFPViewSet, QuestionFPViewSet, SessionQuizFPViewSet,
@@ -159,9 +161,13 @@ urlpatterns = [
     path('auth/login/', login_view, name='auth-login'),
     path('auth/profile/', profile_view, name='auth-profile'),
     
-    # Endpoints CinetPay (webhook et retour)
-    path('paiement/webhook/', cinetpay_webhook, name='cinetpay_webhook'),
-    path('paiement/retour/', cinetpay_retour, name='cinetpay_retour'),
+    # Endpoints Paydunya (webhook et retour)
+    path('payments/paydunya/webhook/', paydunya_webhook, name='paydunya_webhook'),
+    path('payments/paydunya/return/', paydunya_retour, name='paydunya_retour'),
+    
+    # Endpoints CinetPay (commentés pour migration vers Paydunya)
+    # path('paiement/webhook/', cinetpay_webhook, name='cinetpay_webhook'),
+    # path('paiement/retour/', cinetpay_retour, name='cinetpay_retour'),
     
     # Endpoints pour les notifications push et mises à jour app
     path('app-version/', AppVersionCheckView.as_view(), name='app_version_check'),
