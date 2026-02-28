@@ -58,31 +58,19 @@ DEFAULT_FROM_EMAIL = 'votre_email@gmail.com'
 # Configuration OpenAI
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 
-# Configuration Paydunya (Test - temporairement en production)
-PAYDUNYA_MASTER_KEY = os.environ.get('PAYDUNYA_MASTER_KEY', 'DV0GT97i-JTa5-8qhD-VLis-T9pDPXww2g7h')
-PAYDUNYA_PUBLIC_KEY = os.environ.get('PAYDUNYA_PUBLIC_KEY', 'test_public_ZcV7JAgfn1WXADxnPBZXSGzfG95')
-PAYDUNYA_PRIVATE_KEY = os.environ.get('PAYDUNYA_PRIVATE_KEY', 'test_private_oJp9lWIuzdNb8prsPJ0UswV1fVi')
-PAYDUNYA_TOKEN = os.environ.get('PAYDUNYA_TOKEN', 'dzkAtJbzSjMqA0GNe8wR')
-
-# Configuration Paydunya (Production - à activer avec la bonne MASTER_KEY)
-# PAYDUNYA_MASTER_KEY = os.environ.get('PAYDUNYA_MASTER_KEY', 'votre_cle_master_production')
-# PAYDUNYA_PUBLIC_KEY = os.environ.get('PAYDUNYA_PUBLIC_KEY', 'live_public_f00sRDYrl1xPpjK4CSDB897dHBC')
-# PAYDUNYA_PRIVATE_KEY = os.environ.get('PAYDUNYA_PRIVATE_KEY', 'live_private_dpb22BpZ258B5xELNBXifbieQA7')
-# PAYDUNYA_TOKEN = os.environ.get('PAYDUNYA_TOKEN', 'q6fBc1Ax6ZuIpbfySdGt')
+# Configuration CinetPay
+CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '146568214666e323728ed8f0.52747552')
+CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '105893574')
+CINETPAY_SECRET_KEY = os.environ.get('CINETPAY_SECRET_KEY', '67618823966461245c58501.39881973')
 
 # URL de base de l'application (à configurer selon l'environnement)
 #APP_BASE_URL = os.environ.get('APP_BASE_URL', 'http://localhost:8000')
 APP_BASE_URL = os.environ.get('APP_BASE_URL', 'https://api-concours.numerix.digital')
 
-# URLs de callback Paydunya
-PAYDUNYA_RETURN_URL = f'{APP_BASE_URL}/api/payments/paydunya/return'
-PAYDUNYA_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/paydunya/notify'
-PAYDUNYA_CANCEL_URL = f'{APP_BASE_URL}/api/payments/paydunya/cancel'
-
-# URLs de callback CinetPay (commenté pour migration vers Paydunya)
-# CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/payments/cinetpay/return'
-# CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/cinetpay/notify'
-# CINETPAY_CANCEL_URL = f'{APP_BASE_URL}/api/payments/cinetpay/cancel'
+# URLs de callback CinetPay
+CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/payments/cinetpay/return'
+CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/cinetpay/notify'
+CINETPAY_CANCEL_URL = f'{APP_BASE_URL}/api/payments/cinetpay/cancel'
 
 # Configuration CORS - Mode permissif pour debug
 CORS_ALLOW_ALL_ORIGINS = True
@@ -150,6 +138,7 @@ SIMPLE_JWT = {
     'SLIDING_TOKEN_REFRESH_EXP_CLAIM': 'refresh_exp',
     'SLIDING_TOKEN_LIFETIME': timedelta(minutes=60),  # Augmenté à 60 minutes
     'SLIDING_TOKEN_REFRESH_LIFETIME': timedelta(days=30),  # Augmenté à 30 jours
+    
     # Personnalisation des sérialiseurs
     'TOKEN_OBTAIN_SERIALIZER': 'prepaconcours.serializers.CustomTokenObtainPairSerializer',
     'TOKEN_REFRESH_SERIALIZER': 'rest_framework_simplejwt.serializers.TokenRefreshSerializer',
@@ -288,11 +277,12 @@ SESSION_COOKIE_SAMESITE = 'Lax'
 CSRF_COOKIE_SAMESITE = 'Lax'
 SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False  # Doit être False pour permettre l'accès depuis JavaScript
-CSRF_COOKIE_SECURE = True  # Mode production avec HTTPS
+CSRF_COOKIE_SECURE = False  # Mettez à True en production avec HTTPS
 
 # En production, utilisez des cookies sécurisés
 # CSRF_COOKIE_SECURE = True
 # SESSION_COOKIE_SECURE = True
+
 
 USE_I18N = True
 
