@@ -1198,7 +1198,6 @@ STATUT_TRANSACTION_CHOICES = [
     ('pending', 'En attente'),
     ('success', 'Succès'),
     ('failed', 'Échoué'),
-    ('cancelled', 'Annulé'),
 ]
 
 class Transaction(models.Model):
