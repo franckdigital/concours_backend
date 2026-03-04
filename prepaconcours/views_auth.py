@@ -6,6 +6,9 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from django.contrib.auth import authenticate
 from .models import Utilisateur
 import json
+import logging
+
+logger = logging.getLogger(__name__)
 
 @api_view(['POST'])
 @permission_classes([AllowAny])
@@ -15,20 +18,20 @@ def login_view(request):
     Compatible avec le format attendu par le frontend
     """
     try:
-        print(f"DEBUG LOGIN: Request received - method={request.method}")
-        print(f"DEBUG LOGIN: Content-Type: {request.content_type}")
+        logger.warning(f"DEBUG LOGIN: Request received - method={request.method}")
+        logger.warning(f"DEBUG LOGIN: Content-Type: {request.content_type}")
         
         # Utiliser request.data (DRF) au lieu de json.loads(request.body)
         # request.data est plus fiable avec gunicorn et gère automatiquement le parsing
         data = request.data
         
-        print(f"DEBUG LOGIN: Parsed data keys: {list(data.keys()) if data else 'empty'}")
+        logger.warning(f"DEBUG LOGIN: Parsed data keys: {list(data.keys()) if data else 'empty'}")
         
         # Support both email and username fields for compatibility
         email = data.get('email') or data.get('username')
         password = data.get('password')
         
-        print(f"DEBUG LOGIN: Identifier='{email}', Password provided={bool(password)}")
+        logger.warning(f"DEBUG LOGIN: Identifier='{email}', Password provided={bool(password)}")
         
         if not email or not password:
             return Response({
@@ -50,16 +53,16 @@ def login_view(request):
                 pass
         
         if not user:
-            print(f"DEBUG LOGIN: No user found for identifier: {email}")
+            logger.warning(f"DEBUG LOGIN: No user found for identifier: {email}")
             return Response({
                 'error': 'Utilisateur non trouvé'
             }, status=status.HTTP_401_UNAUTHORIZED)
         
-        print(f"DEBUG LOGIN: Found user: {user.email}, is_active={user.is_active}")
-        print(f"DEBUG LOGIN: Has usable password: {user.has_usable_password()}")
+        logger.warning(f"DEBUG LOGIN: Found user: {user.email}, is_active={user.is_active}")
+        logger.warning(f"DEBUG LOGIN: Has usable password: {user.has_usable_password()}")
         
         password_valid = user.check_password(password)
-        print(f"DEBUG LOGIN: Password valid: {password_valid}")
+        logger.warning(f"DEBUG LOGIN: Password valid: {password_valid}")
         
         if not password_valid:
             return Response({
@@ -94,7 +97,7 @@ def login_view(request):
             'updated_at': user.date_inscription.isoformat() if hasattr(user, 'date_inscription') else ''
         }
         
-        print(f"DEBUG LOGIN: Success for {user.email}")
+        logger.warning(f"DEBUG LOGIN: Success for {user.email}")
         
         return Response({
             'access': access_token,
@@ -107,9 +110,7 @@ def login_view(request):
         }, status=status.HTTP_200_OK)
             
     except Exception as e:
-        print(f"DEBUG LOGIN: Exception: {type(e).__name__}: {str(e)}")
-        import traceback
-        traceback.print_exc()
+        logger.error(f"DEBUG LOGIN: Exception: {type(e).__name__}: {str(e)}", exc_info=True)
         return Response({
             'error': f'Erreur serveur: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
