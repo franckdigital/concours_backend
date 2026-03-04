@@ -15,84 +15,101 @@ def login_view(request):
     Compatible avec le format attendu par le frontend
     """
     try:
-        print(f"DEBUG: Login request received")
-        print(f"DEBUG: Request method: {request.method}")
-        print(f"DEBUG: Request body: {request.body}")
+        print(f"DEBUG LOGIN: Request received - method={request.method}")
+        print(f"DEBUG LOGIN: Content-Type: {request.content_type}")
         
-        data = json.loads(request.body)
+        # Utiliser request.data (DRF) au lieu de json.loads(request.body)
+        # request.data est plus fiable avec gunicorn et gère automatiquement le parsing
+        data = request.data
+        
+        print(f"DEBUG LOGIN: Parsed data keys: {list(data.keys()) if data else 'empty'}")
+        
         # Support both email and username fields for compatibility
         email = data.get('email') or data.get('username')
         password = data.get('password')
         
-        print(f"DEBUG: Email/Username: {email}, Password provided: {bool(password)}")
+        print(f"DEBUG LOGIN: Identifier='{email}', Password provided={bool(password)}")
         
         if not email or not password:
             return Response({
                 'error': 'Email/Username et mot de passe requis'
             }, status=status.HTTP_400_BAD_REQUEST)
         
-        # Vérifier l'utilisateur - support email ou téléphone
+        # Recherche de l'utilisateur par email ou téléphone
+        user = None
+        
         try:
-            # Try to find user by email first, then by phone
-            user = None
-            try:
-                user = Utilisateur.objects.get(email=email)
-            except Utilisateur.DoesNotExist:
-                # If not found by email, try by telephone
-                user = Utilisateur.objects.get(telephone=email)
-            
-            print(f"DEBUG: Found user: {user.email}")
-            print(f"DEBUG: User active: {user.is_active if hasattr(user, 'is_active') else 'N/A'}")
-            password_valid = user.check_password(password)
-            print(f"DEBUG: Password valid: {password_valid}")
-            if password_valid:
-                # Générer les tokens JWT
-                refresh = RefreshToken.for_user(user)
-                access_token = str(refresh.access_token)
-                refresh_token = str(refresh)
-                
-                # Format de réponse compatible avec le frontend
-                user_data = {
-                    'id': str(user.id),
-                    'username': user.email.split('@')[0],
-                    'email': user.email,
-                    'first_name': user.nom_complet.split(' ')[0] if user.nom_complet else '',
-                    'last_name': ' '.join(user.nom_complet.split(' ')[1:]) if user.nom_complet else '',
-                    'phone': user.telephone or '',
-                    'role': 'CUSTOMER',
-                    'country_of_residence': None,
-                    'country_of_origin': None,
-                    'is_verified': True,
-                    'email_verified': False,
-                    'phone_verified': False,
-                    'created_at': user.date_inscription.isoformat() if hasattr(user, 'date_inscription') else '',
-                    'updated_at': user.date_inscription.isoformat() if hasattr(user, 'date_inscription') else ''
-                }
-                
-                return Response({
-                    'access': access_token,
-                    'refresh': refresh_token,
-                    'tokens': {
-                        'access': access_token,
-                        'refresh': refresh_token
-                    },
-                    'user': user_data
-                }, status=status.HTTP_200_OK)
-            else:
-                return Response({
-                    'error': 'Identifiants incorrects'
-                }, status=status.HTTP_401_UNAUTHORIZED)
-                
+            user = Utilisateur.objects.get(email=email)
         except Utilisateur.DoesNotExist:
+            pass
+        
+        if not user:
+            try:
+                user = Utilisateur.objects.get(telephone=email)
+            except Utilisateur.DoesNotExist:
+                pass
+        
+        if not user:
+            print(f"DEBUG LOGIN: No user found for identifier: {email}")
             return Response({
                 'error': 'Utilisateur non trouvé'
             }, status=status.HTTP_401_UNAUTHORIZED)
-            
-    except json.JSONDecodeError:
+        
+        print(f"DEBUG LOGIN: Found user: {user.email}, is_active={user.is_active}")
+        print(f"DEBUG LOGIN: Has usable password: {user.has_usable_password()}")
+        
+        password_valid = user.check_password(password)
+        print(f"DEBUG LOGIN: Password valid: {password_valid}")
+        
+        if not password_valid:
+            return Response({
+                'error': 'Identifiants incorrects'
+            }, status=status.HTTP_401_UNAUTHORIZED)
+        
+        if not user.is_active:
+            return Response({
+                'error': 'Ce compte est désactivé'
+            }, status=status.HTTP_403_FORBIDDEN)
+        
+        # Générer les tokens JWT
+        refresh = RefreshToken.for_user(user)
+        access_token = str(refresh.access_token)
+        refresh_token = str(refresh)
+        
+        # Format de réponse compatible avec le frontend
+        user_data = {
+            'id': str(user.id),
+            'username': user.email.split('@')[0],
+            'email': user.email,
+            'first_name': user.nom_complet.split(' ')[0] if user.nom_complet else '',
+            'last_name': ' '.join(user.nom_complet.split(' ')[1:]) if user.nom_complet else '',
+            'phone': user.telephone or '',
+            'role': 'CUSTOMER',
+            'country_of_residence': None,
+            'country_of_origin': None,
+            'is_verified': True,
+            'email_verified': False,
+            'phone_verified': False,
+            'created_at': user.date_inscription.isoformat() if hasattr(user, 'date_inscription') else '',
+            'updated_at': user.date_inscription.isoformat() if hasattr(user, 'date_inscription') else ''
+        }
+        
+        print(f"DEBUG LOGIN: Success for {user.email}")
+        
         return Response({
-            'error': 'Format JSON invalide'
-        }, status=status.HTTP_400_BAD_REQUEST)
+            'access': access_token,
+            'refresh': refresh_token,
+            'tokens': {
+                'access': access_token,
+                'refresh': refresh_token
+            },
+            'user': user_data
+        }, status=status.HTTP_200_OK)
+            
     except Exception as e:
+        print(f"DEBUG LOGIN: Exception: {type(e).__name__}: {str(e)}")
+        import traceback
+        traceback.print_exc()
         return Response({
             'error': f'Erreur serveur: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
