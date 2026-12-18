@@ -9,7 +9,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from .correction import bonne_reponse_ena, choix_ordonnes
-from .models import Cycle, ImportExcel, Lecon, Matiere, Question, Utilisateur
+from .models import Cycle, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
 
@@ -228,3 +228,40 @@ class SeedsParMatiereTest(TestCase):
     def test_import_general_du_fichier_quiz(self):
         self.importer_seed('seed_questions_quiz.xlsx')
         self.assertEqual(Question.objects.count(), 248)
+
+
+class QuestionsExamenTest(TestCase):
+    URL = '/api/admin/import-questions-ena/'
+    importer = ImportCompletTest.importer
+    setUp = ImportCompletTest.setUp
+
+    def test_import_puis_sans_doublon(self):
+        fichier = (SEED.parent / 'seed_questions_examen.xlsx').read_bytes()
+        for attendu in ('questions_importees', 'questions_existantes'):
+            reponse = self.importer(fichier, url=self.URL)
+            self.assertEqual((reponse.status_code, reponse.data['rapport']['erreurs']), (200, []))
+            self.assertEqual(reponse.data['rapport'][attendu], 160)
+        call_command('seed_questions', type='examen', stdout=StringIO())
+        self.assertEqual(QuestionExamen.objects.filter(active=True, validee=True).count(), 160)
+        for ligne in pd.read_excel(SEED.parent / 'seed_questions_examen.xlsx', dtype=str).to_dict('records'):
+            question = QuestionExamen.objects.get(texte=ligne['texte'], choix_a=ligne['choix_a'], choix_b=ligne['choix_b'])
+            self.assertEqual((question.bonne_reponse, question.matiere_combinee),
+                             (ligne['bonne_reponse'], ligne['matiere_combinee']))
+        self.assertEqual(len(self.client.get('/api/questions-examen/').data), 160)
+        for matiere, nombre in (('culture_aptitude', 40), ('logique_combinee', 40), ('anglais', 20)):
+            reponse = self.client.post('/api/sessions_composition/', {'matiere_combinee': matiere}, format='json')
+            self.assertEqual(reponse.status_code, 201, reponse.data)
+            self.assertEqual(len(SessionComposition.objects.latest('id').questions_ids), nombre)
+
+    def test_modele_de_l_admin(self):
+        modele = self.client.get('/api/admin/template-excel-ena/').content
+        reponse = self.importer(modele, url=self.URL)
+        self.assertEqual((reponse.status_code, reponse.data['rapport']['erreurs']), (200, []))
+        self.assertGreater(QuestionExamen.objects.count(), 0)
+
+    def test_creation_apres_suppression(self):
+        donnees = {'matiere_combinee': 'anglais', 'type_question': 'vrai_faux', 'bonne_reponse': 'VRAI'}
+        creees = [self.client.post('/api/questions-examen/', {**donnees, 'texte': t}, format='json') for t in 'abc']
+        self.assertEqual([r.status_code for r in creees], [201] * 3)
+        self.client.delete(f"/api/questions-examen/{creees[0].data['id']}/")
+        self.assertEqual(self.client.post('/api/questions-examen/', {**donnees, 'texte': 'd'}, format='json').status_code, 201)

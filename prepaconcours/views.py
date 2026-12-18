@@ -7,7 +7,7 @@ from rest_framework import status
 import logging
 
 from . import correction
-from .import_questions import importer_questions
+from .import_questions import importer_questions, importer_questions_examen
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_lecon
 
 from rest_framework import viewsets
@@ -3722,189 +3722,12 @@ import os
 @api_view(['POST'])
 @permission_classes([permissions.IsAdminUser])
 def import_questions_ena_excel(request):
-    """
-    Import spécialisé pour les questions d'examen national ENA depuis un fichier Excel
-    Utilise la classe ImportQuestionExamenExcel existante
-    """
-    if 'file' not in request.FILES:
-        return Response({
-            'success': False,
-            'error': 'Aucun fichier fourni'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    uploaded_file = request.FILES['file']
-    
-    # Vérification du type de fichier
-    if not uploaded_file.name.endswith(('.xlsx', '.xls')):
-        return Response({
-            'success': False,
-            'error': 'Format de fichier non supporté. Utilisez un fichier Excel (.xlsx ou .xls)'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    try:
-        # Créer un fichier temporaire
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx') as tmp_file:
-            for chunk in uploaded_file.chunks():
-                tmp_file.write(chunk)
-            tmp_file_path = tmp_file.name
-        
-        # Importer la classe d'import existante
-        import sys
-        import os
-        sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        
-        try:
-            from import_questions_examen_excel import ImportQuestionExamenExcel
-            
-            # Créer une instance d'import
-            import_instance = ImportQuestionExamenExcel(tmp_file_path)
-            
-            # Effectuer l'import
-            rapport = import_instance.importer_questions()
-            
-            # Créer un enregistrement ImportExcel pour traçabilité
-            import_record = ImportExcel.objects.create(
-                utilisateur=request.user if hasattr(request.user, 'id') else None,
-                fichier_nom=uploaded_file.name,
-                import_type='questions',
-                nombre_elements_importes=import_instance.questions_importees,
-                nombre_echecs=import_instance.questions_echouees,
-                status='completed' if import_instance.questions_echouees == 0 else 'completed',
-                details={
-                    'rapport': rapport,
-                    'erreurs': import_instance.erreurs
-                }
-            )
-            
-            # Nettoyer le fichier temporaire
-            os.unlink(tmp_file_path)
-            
-            return Response({
-                'success': True,
-                'rapport': {
-                    'questions_importees': import_instance.questions_importees,
-                    'questions_echouees': import_instance.questions_echouees,
-                    'erreurs': import_instance.erreurs,
-                    'details': rapport
-                },
-                'import_id': import_record.id
-            }, status=status.HTTP_200_OK)
-            
-        except ImportError:
-            # Fallback : utiliser la logique d'import directement
-            return _import_questions_ena_fallback(tmp_file_path, uploaded_file.name, request.user)
-            
-    except Exception as e:
-        # Nettoyer le fichier temporaire en cas d'erreur
-        if 'tmp_file_path' in locals():
-            try:
-                os.unlink(tmp_file_path)
-            except:
-                pass
-        
-        logger.error(f"Erreur lors de l'import ENA: {str(e)}")
-        return Response({
-            'success': False,
-            'error': f'Erreur lors de l\'import: {str(e)}'
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    """Import des questions d'examen (composition nationale ENA) depuis un fichier Excel"""
+    fichier = request.FILES.get('file')
+    if not fichier:
+        return Response({'success': False, 'error': 'Aucun fichier fourni'}, status=status.HTTP_400_BAD_REQUEST)
+    return _reponse_import_questions(request, fichier, 'examen')
 
-def _import_questions_ena_fallback(file_path, file_name, user):
-    """Logique d'import fallback intégrée"""
-    try:
-        # Lire le fichier Excel
-        df = pd.read_excel(file_path)
-        
-        # Validation des colonnes requises
-        colonnes_requises = ['texte', 'type_question', 'matiere_combinee']
-        colonnes_manquantes = [col for col in colonnes_requises if col not in df.columns]
-        
-        if colonnes_manquantes:
-            return Response({
-                'success': False,
-                'error': f'Colonnes manquantes: {", ".join(colonnes_manquantes)}'
-            }, status=status.HTTP_400_BAD_REQUEST)
-        
-        questions_importees = 0
-        questions_echouees = 0
-        erreurs = []
-        
-        for index, row in df.iterrows():
-            try:
-                # Générer un code unique pour la question
-                code_question = f"ENA{timezone.now().year}-{row['matiere_combinee'][:3].upper()}-{str(index+1).zfill(3)}"
-                
-                # Créer la question d'examen
-                question_data = {
-                    'code_question': code_question,
-                    'texte': str(row['texte']).strip(),
-                    'type_question': row['type_question'],
-                    'matiere_combinee': row['matiere_combinee'],
-                    'difficulte': row.get('difficulte', 'moyen'),  # Valeur par défaut si non spécifiée
-                    'active': True,
-                    'validee': False
-                }
-                
-                # Ajouter les choix pour les QCM
-                if row['type_question'] in ['choix_unique', 'choix_multiple', 'vrai_faux']:
-                    question_data.update({
-                        'choix_a': str(row.get('choix_a', '')).strip() if pd.notna(row.get('choix_a')) else None,
-                        'choix_b': str(row.get('choix_b', '')).strip() if pd.notna(row.get('choix_b')) else None,
-                        'choix_c': str(row.get('choix_c', '')).strip() if pd.notna(row.get('choix_c')) else None,
-                        'choix_d': str(row.get('choix_d', '')).strip() if pd.notna(row.get('choix_d')) else None,
-                        'choix_e': str(row.get('choix_e', '')).strip() if pd.notna(row.get('choix_e')) else None,
-                        'bonne_reponse': str(row.get('bonne_reponse', '')).strip() if pd.notna(row.get('bonne_reponse')) else None
-                    })
-                
-                # Ajouter les champs optionnels
-                if pd.notna(row.get('explication')):
-                    question_data['explication'] = str(row['explication']).strip()
-                
-                if pd.notna(row.get('reponse_attendue')):
-                    question_data['reponse_attendue'] = str(row['reponse_attendue']).strip()
-                
-                if pd.notna(row.get('temps_limite_secondes')):
-                    question_data['temps_limite_secondes'] = int(row['temps_limite_secondes'])
-                
-                # Créer la question
-                QuestionExamen.objects.create(**question_data)
-                questions_importees += 1
-                
-            except Exception as e:
-                questions_echouees += 1
-                erreurs.append(f"Ligne {index+2}: {str(e)}")
-        
-        # Créer l'enregistrement d'import
-        import_record = ImportExcel.objects.create(
-            utilisateur=user if hasattr(user, 'id') else None,
-            fichier_nom=file_name,
-            import_type='questions',
-            nombre_elements_importes=questions_importees,
-            nombre_echecs=questions_echouees,
-            status='completed',
-            details={
-                'erreurs': erreurs
-            }
-        )
-        
-        # Nettoyer le fichier temporaire
-        os.unlink(file_path)
-        
-        return Response({
-            'success': True,
-            'rapport': {
-                'questions_importees': questions_importees,
-                'questions_echouees': questions_echouees,
-                'erreurs': erreurs
-            },
-            'import_id': import_record.id
-        }, status=status.HTTP_200_OK)
-        
-    except Exception as e:
-        logger.error(f"Erreur dans l'import fallback: {str(e)}")
-        return Response({
-            'success': False,
-            'error': f'Erreur lors de l\'import: {str(e)}'
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 @api_view(['GET'])
 @permission_classes([permissions.IsAdminUser])
@@ -4471,16 +4294,17 @@ def check_questions_disponibles(request):
 
 
 def _reponse_import_questions(request, fichier, type_source):
-    """Importe les questions de quiz ou d'évaluation et renvoie le rapport affiché par l'administration"""
+    """Importe les questions de quiz, d'évaluation ou d'examen et renvoie le rapport affiché par l'administration"""
     try:
-        rapport = importer_questions(fichier, type_source)
+        rapport = (importer_questions_examen(fichier) if type_source == 'examen'
+                   else importer_questions(fichier, type_source))
     except Exception as erreur:
         logger.error(f'Erreur import questions {type_source}: {erreur}')
         return Response({'success': False, 'error': str(erreur)}, status=status.HTTP_400_BAD_REQUEST)
     ImportExcel.objects.create(
         utilisateur=request.user,
         fichier_nom=fichier.name,
-        import_type='questions' if type_source == 'quiz' else 'questions_evaluation',
+        import_type='questions_evaluation' if type_source == 'evaluation' else 'questions',
         nombre_elements_importes=rapport['questions_importees'],
         status='completed'
     )

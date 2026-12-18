@@ -525,24 +525,14 @@ class QuestionExamen(models.Model):
     def save(self, *args, **kwargs):
         # Générer automatiquement le code_question si pas défini
         if not self.code_question:
-            from datetime import datetime
-            year = datetime.now().year
-            if self.matiere and self.matiere.matiere_examen_national:
-                prefix_map = {
-                    'culture_aptitude': 'CA',
-                    'logique_combinee': 'LC', 
-                    'anglais': 'AN'
-                }
-                prefix = prefix_map.get(self.matiere.matiere_examen_national, 'EX')
-                # Compter les questions existantes pour cette matière
-                count = QuestionExamen.objects.filter(
-                    matiere__matiere_examen_national=self.matiere.matiere_examen_national
-                ).count() + 1
-                self.code_question = f"ENA{year}-{prefix}-{count:03d}"
-            else:
-                # Fallback si pas de matière définie
-                count = QuestionExamen.objects.count() + 1
-                self.code_question = f"ENA{year}-XX-{count:03d}"
+            combinee = self.matiere.matiere_examen_national if self.matiere else self.matiere_combinee
+            prefixe = {'culture_aptitude': 'CA', 'logique_combinee': 'LC', 'anglais': 'AN'}.get(combinee, 'XX')
+            debut = f'ENA{timezone.now().year}-{prefixe}-'
+            # Le numéro peut être déjà pris si des questions ont été supprimées
+            numero = QuestionExamen.objects.filter(code_question__startswith=debut).count() + 1
+            while QuestionExamen.objects.filter(code_question=f'{debut}{numero:03d}').exists():
+                numero += 1
+            self.code_question = f'{debut}{numero:03d}'
         
         # Synchroniser matiere_combinee
         if self.matiere:

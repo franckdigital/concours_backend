@@ -1,5 +1,7 @@
 """
-Import des questions de quiz et d'évaluation : Matière > Catégorie > Sous-catégorie > Domaine > Leçon > Questions.
+Import des questions de quiz, d'évaluation et d'examen.
+
+Quiz et évaluation : Matière > Catégorie > Sous-catégorie > Domaine > Leçon > Questions.
 
 Utilisé par les boutons « Importer Excel » de l'administration et par la commande seed_questions.
 Une question déjà présente dans la même leçon n'est pas recréée.
@@ -7,10 +9,12 @@ Une question déjà présente dans la même leçon n'est pas recréée.
 import pandas as pd
 from django.db import transaction
 
-from .correction import TYPES_TEXTE, lettres
+from .correction import TYPES_TEXTE, lettres, vrai_faux
 from .import_complet import MODES_CORRECTION, TYPES_QUESTION, _choix, _entier, _obligatoire, _parmi
-from .models import Categorie, Choix, Domaine, Matiere, Question, SousCategorie
+from .models import MATIERES_EXAMEN_NATIONAL, Categorie, Choix, Domaine, Matiere, Question, QuestionExamen, SousCategorie
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_lecon
+
+MATIERES_EXAMEN = [code for code, _ in MATIERES_EXAMEN_NATIONAL]
 
 
 def _domaine(ligne, matiere):
@@ -63,6 +67,63 @@ def _importer_ligne(ligne, type_source, creer_matieres):
     return True
 
 
+def _oui(ligne, colonne, defaut):
+    valeur = ligne.get(colonne, '').lower()
+    if not valeur:
+        return defaut
+    return _parmi(valeur, ('oui', 'non', 'true', 'false', 'vrai', 'faux', '1', '0'), colonne) in ('oui', 'true', 'vrai', '1')
+
+
+def _importer_ligne_examen(ligne):
+    type_question = _parmi((ligne.get('type_question') or 'choix_unique').lower(), TYPES_QUESTION, 'type_question')
+    matiere = _parmi(_obligatoire(ligne, 'matiere_combinee').lower(), MATIERES_EXAMEN, 'matiere_combinee')
+    a_des_choix = type_question in ('choix_unique', 'choix_multiple')
+    # Les choix font partie de la comparaison : « Quel est l'intrus ? » peut servir plusieurs fois
+    identite = {
+        'texte': _obligatoire(ligne, 'texte'),
+        'matiere_combinee': matiere,
+        **{f'choix_{x}': (ligne.get(f'choix_{x}') or None) if a_des_choix else None for x in 'abcde'},
+    }
+    if QuestionExamen.objects.filter(**identite).exists():
+        return False
+
+    bonne = ligne.get('bonne_reponse', '')
+    if a_des_choix:
+        bonne = lettres(bonne)
+        if not bonne or any(not identite.get(f'choix_{lettre.lower()}') for lettre in bonne):
+            raise ValueError(f"bonne_reponse « {ligne.get('bonne_reponse', '')} » ne correspond à aucun choix rempli")
+        if type_question == 'choix_unique' and len(bonne) > 1:
+            raise ValueError('une question à choix unique ne peut avoir qu\'une bonne réponse')
+    elif type_question == 'vrai_faux':
+        bonne = vrai_faux(bonne)
+    else:
+        bonne = None
+
+    mode = (ligne.get('correction_mode') or 'exacte').lower()
+    QuestionExamen.objects.create(
+        **identite,
+        type_question=type_question,
+        bonne_reponse=bonne,
+        reponse_attendue=ligne.get('reponse_attendue') or None,
+        correction_mode=mode if mode in MODES_CORRECTION else 'exacte',
+        explication=ligne.get('explication') or None,
+        difficulte=_parmi((ligne.get('difficulte') or 'moyen').lower(), ('facile', 'moyen', 'difficile'), 'difficulte'),
+        temps_limite_secondes=_entier(ligne, 'temps_limite_secondes') or 120,
+        active=_oui(ligne, 'active', True),
+        validee=_oui(ligne, 'validee', False),
+        image_base64=ligne.get('image_base64') or None,
+    )
+    return True
+
+
+def importer_questions_examen(fichier):
+    """Importe les questions de la composition nationale ENA. Même rapport que importer_questions."""
+    donnees = pd.read_excel(fichier, dtype=str, keep_default_na=False, engine='openpyxl')
+    if 'texte' not in donnees.columns:
+        donnees = donnees.rename(columns={'texte_question': 'texte'})
+    return _importer_lignes(donnees, ('texte', 'type_question', 'matiere_combinee'), _importer_ligne_examen)
+
+
 def importer_questions(fichier, type_source, creer_matieres=False):
     """
     Importe la première feuille du classeur. type_source : 'quiz' ou 'evaluation'.
@@ -72,7 +133,12 @@ def importer_questions(fichier, type_source, creer_matieres=False):
     if type_source == 'quiz' and 'texte' not in donnees.columns:
         # Le modèle de « Import Excel » nomme cette colonne autrement
         donnees = donnees.rename(columns={'texte_question': 'texte'})
-    manquantes = [c for c in ('texte', 'type_question', 'matiere_nom') if c not in donnees.columns]
+    return _importer_lignes(donnees, ('texte', 'type_question', 'matiere_nom'),
+                            lambda ligne: _importer_ligne(ligne, type_source, creer_matieres))
+
+
+def _importer_lignes(donnees, colonnes, importer_ligne):
+    manquantes = [c for c in colonnes if c not in donnees.columns]
     if manquantes:
         raise ValueError(f"Colonnes manquantes : {', '.join(manquantes)}")
 
@@ -83,7 +149,7 @@ def importer_questions(fichier, type_source, creer_matieres=False):
             continue
         try:
             with transaction.atomic():
-                if _importer_ligne(ligne, type_source, creer_matieres):
+                if importer_ligne(ligne):
                     importees += 1
                 else:
                     existantes += 1
