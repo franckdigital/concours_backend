@@ -9,7 +9,7 @@ from django.test import TestCase
 from rest_framework.test import APIClient
 
 from .correction import bonne_reponse_ena, choix_ordonnes
-from .models import Cycle, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, Utilisateur
+from .models import ConfigurationComposition, Cycle, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
 
@@ -265,3 +265,28 @@ class QuestionsExamenTest(TestCase):
         self.assertEqual([r.status_code for r in creees], [201] * 3)
         self.client.delete(f"/api/questions-examen/{creees[0].data['id']}/")
         self.assertEqual(self.client.post('/api/questions-examen/', {**donnees, 'texte': 'd'}, format='json').status_code, 201)
+
+    def test_nombre_de_questions_de_la_configuration(self):
+        call_command('seed_questions', type='examen', stdout=StringIO())
+        ConfigurationComposition.objects.update_or_create(
+            matiere_combinee='culture_aptitude', defaults={'nombre_questions': 60, 'nom_affichage': 'CG + AV'})
+        session = self.client.post('/api/sessions_composition/', {'matiere_combinee': 'culture_aptitude'}, format='json').data
+        self.assertEqual(session['nombre_questions'], 60)
+        questions = self.client.get(f"/api/sessions_composition/{session['id']}/questions/").data
+        self.assertEqual(len(questions), 60)
+
+    def test_suppression_multiple(self):
+        call_command('seed_questions', stdout=StringIO())
+        candidat = APIClient()
+        candidat.force_authenticate(Utilisateur.objects.create_user('candidat@test.ci', 'x', nom_complet='Candidat'))
+        for url, modele in (('questions-examen', QuestionExamen), ('questions', Question), ('lecons', Lecon)):
+            ids = list(modele.objects.values_list('id', flat=True))
+            url = f'/api/{url}/supprimer/'
+            self.assertEqual(candidat.post(url, {'ids': ids}, format='json').status_code, 403)
+            for invalide in ([], None, ['x'], 'tout'):
+                self.assertEqual(self.client.post(url, {'ids': invalide}, format='json').status_code, 400)
+            self.assertEqual(modele.objects.count(), len(ids))
+            self.assertEqual(self.client.post(url, {'ids': ids[:2]}, format='json').data, {'supprimes': 2})
+            self.assertEqual(modele.objects.count(), len(ids) - 2)
+            self.client.post(url, {'ids': ids}, format='json')
+            self.assertEqual(modele.objects.count(), 0)

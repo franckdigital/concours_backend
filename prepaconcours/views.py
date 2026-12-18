@@ -33,7 +33,7 @@ from .models import (
     Tentative, ReponseTentative, Certificat, ImportExcel, SessionQuiz,
     Lecon, ContenuPedagogique, SessionZoomLive,
     Evaluation, ExamenNational, SessionExamen, ParticipationExamen,
-    QuestionExamen, SessionComposition, ReponseComposition,
+    ConfigurationComposition, QuestionExamen, SessionComposition, ReponseComposition,
     Categorie, SousCategorie, Domaine,
     # Cours Fonction Publique
     MatiereCoursFP, LeconCoursFP
@@ -253,6 +253,21 @@ class EcritureAdminMixin:
         if self.action in (*self.actions_ecriture, *self.actions_admin):
             return [permissions.IsAdminUser()]
         return super().get_permissions()
+
+
+class SuppressionMultipleMixin:
+    """Ajoute POST .../supprimer/ {"ids": [...]} : tout est supprimé, ou rien"""
+
+    @action(detail=False, methods=['post'], permission_classes=[permissions.IsAdminUser])
+    def supprimer(self, request):
+        ids = request.data.get('ids')
+        if not isinstance(ids, list) or not ids or not all(type(i) is int for i in ids):
+            return Response({'detail': 'Aucun élément sélectionné.'}, status=status.HTTP_400_BAD_REQUEST)
+        with transaction.atomic():
+            elements = self.queryset.model.objects.filter(id__in=ids)
+            nombre = elements.count()
+            elements.delete()
+        return Response({'supprimes': nombre})
 
 
 def sessions_evaluation(user):
@@ -741,7 +756,7 @@ class UtilisateurViewSet(viewsets.ModelViewSet):
         return Response({'detail': f"Utilisateur {'activé' if user.is_active else 'désactivé'}.", 'is_active': user.is_active})
 
 
-class QuestionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+class QuestionViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Question.objects.all().prefetch_related('choix')
     serializer_class = QuestionSerializer
     # La banque contient les réponses : les candidats passent par sessions_quiz
@@ -2700,7 +2715,7 @@ class DomaineViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         return queryset.order_by('ordre', 'nom')
 
 
-class LeconViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+class LeconViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les leçons du premier tour ENA"""
     queryset = Lecon.objects.select_related('matiere', 'domaine__sous_categorie__categorie')
     serializer_class = LeconSerializer
@@ -2911,7 +2926,7 @@ class ENANavigationViewSet(viewsets.ViewSet):
 
 # === ViewSets pour les questions d'examen national ===
 
-class QuestionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+class QuestionExamenViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour la gestion des questions d'examen national ENA"""
     actions_admin = ('valider_questions', 'list', 'retrieve')  # contient les bonnes réponses
     queryset = QuestionExamen.objects.all()
@@ -3816,7 +3831,7 @@ class SessionCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     Aucune correction n'est donnée avant la fin.
     """
     actions_ecriture = ('update', 'partial_update', 'destroy')
-    NOMBRE_QUESTIONS = {'culture_aptitude': 40, 'anglais': 20, 'logique_combinee': 40}
+    NOMBRE_QUESTIONS = {'culture_aptitude': 40, 'anglais': 20, 'logique_combinee': 40}  # sans configuration
     serializer_class = SessionCompositionSerializer
     permission_classes = [permissions.IsAuthenticated]
     
@@ -3848,10 +3863,15 @@ class SessionCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         )
 
     def _tirer_questions(self, matiere_combinee):
-        """Tire les questions au sort, une seule fois par session"""
+        """
+        Tire les questions au sort, une seule fois par session.
+        Leur nombre se règle dans l'administration, page Config. Compositions.
+        """
+        config = ConfigurationComposition.objects.filter(matiere_combinee=matiere_combinee, est_actif=True).first()
+        nombre = config.nombre_questions if config else self.NOMBRE_QUESTIONS.get(matiere_combinee, 40)
         return list(QuestionExamen.objects.filter(
             matiere_combinee=matiere_combinee, active=True
-        ).order_by('?').values_list('id', flat=True)[:self.NOMBRE_QUESTIONS.get(matiere_combinee, 40)])
+        ).order_by('?').values_list('id', flat=True)[:max(nombre, 0)])
 
     def _session_verrouillee(self, pk):
         """À appeler dans une transaction : aucune réponse ne peut s'intercaler pendant la clôture"""
