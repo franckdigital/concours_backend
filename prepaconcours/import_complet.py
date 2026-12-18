@@ -10,6 +10,7 @@ from django.db import transaction
 
 from .correction import TYPES_TEXTE, vrai_faux
 from .models import CHOIX_CONCOURS, TOURS_ENA, Choix, Cycle, Lecon, Matiere, Question
+from .recherche_import import trouver_matiere_ena
 
 FEUILLES = {
     'Cycles': ['nom'],
@@ -57,7 +58,7 @@ def _entier(ligne, colonne):
 
 def _matiere_premier_tour(ligne):
     nom = _obligatoire(ligne, 'matiere_nom')
-    matiere = Matiere.objects.filter(nom__iexact=nom, choix_concours='ENA', tour_ena='premier_tour').first()
+    matiere = trouver_matiere_ena(nom)
     if not matiere:
         raise ValueError(f"matière « {nom} » introuvable au premier tour ENA")
     return matiere

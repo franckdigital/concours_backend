@@ -102,7 +102,21 @@ class LeconSerializer(serializers.ModelSerializer):
         model = Lecon
         fields = ['id', 'nom', 'matiere', 'matiere_nom', 'domaine', 'domaine_nom', 'full_path',
                   'description', 'type_lecon', 'ordre', 'active', 'date_creation', 'nb_questions_disponibles']
-    
+        # L'unicité est vérifiée dans validate : le contrôle automatique rendrait le domaine obligatoire
+        validators = []
+        extra_kwargs = {'domaine': {'required': False}}
+
+    def validate(self, attrs):
+        cle = {champ: attrs.get(champ, getattr(self.instance, champ, None))
+               for champ in ('nom', 'matiere', 'type_lecon', 'domaine')}
+        cle['type_lecon'] = cle['type_lecon'] or 'quiz'
+        autres = Lecon.objects.filter(**cle)
+        if self.instance:
+            autres = autres.exclude(pk=self.instance.pk)
+        if autres.exists():
+            raise serializers.ValidationError('Cette leçon existe déjà dans cette matière et ce domaine.')
+        return attrs
+
     def get_full_path(self, obj):
         """Retourne le chemin complet de la hiérarchie"""
         return obj.get_full_path()

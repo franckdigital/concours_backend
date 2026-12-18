@@ -6,3 +6,6 @@ __pycache__/
 .env.*
 !.env.example
 *.sqlite3
+
+# Fichiers temporaires Excel
+~$*

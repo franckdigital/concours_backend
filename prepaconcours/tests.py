@@ -1,9 +1,10 @@
-from io import BytesIO
+from io import BytesIO, StringIO
 from pathlib import Path
 
 import pandas as pd
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -65,7 +66,7 @@ class ImportCompletTest(TestCase):
         evaluation = self.importer(
             (SEED.parent / 'seed_evaluations.xlsx').read_bytes(), url='/api/admin/import-questions-evaluation/')
         self.assertEqual(evaluation.data['rapport'],
-                         {'questions_importees': 30, 'questions_echouees': 0, 'erreurs': []})
+                         {'questions_importees': 30, 'questions_existantes': 0, 'questions_echouees': 0, 'erreurs': []})
         self.verifier_bonnes_reponses()
 
     def verifier_bonnes_reponses(self):
@@ -122,3 +123,108 @@ class ImportCompletTest(TestCase):
     def test_reserve_aux_administrateurs(self):
         self.client.force_authenticate(Utilisateur.objects.create_user('u@test.ci', password='x', nom_complet='U'))
         self.assertEqual(self.importer(SEED.read_bytes()).status_code, 403)
+
+
+class SeedsParMatiereTest(TestCase):
+    """Seeds « Questions et réponses » : leçons de chaque matière et hiérarchie de culture générale"""
+
+    importer = ImportCompletTest.importer
+
+    def setUp(self):
+        ImportCompletTest.setUp(self)
+        # Noms tels qu'ils sont saisis en production
+        for nom in ('Aptitude Verbale', 'Culture Générale', 'Anglais', "Logique d'Organisation",
+                    'Logique Numérique (Aptitude Numérique)'):
+            Matiere.objects.create(nom=nom, choix_concours='ENA', tour_ena='premier_tour')
+
+    def importer_seed(self, nom):
+        reponse = self.importer((SEED.parent / nom).read_bytes(), import_type='questions')
+        self.assertEqual((reponse.status_code, reponse.data['errors']), (200, []))
+
+    def test_lecons_de_chaque_matiere(self):
+        for _ in range(2):
+            self.importer_seed('seed_lecons_quiz.xlsx')
+            self.assertEqual((Matiere.objects.count(), Lecon.objects.count(), Question.objects.count()), (5, 16, 80))
+        self.verifier_seed('seed_lecons_quiz.xlsx')
+
+    def test_culture_generale(self):
+        for _ in range(2):
+            self.importer_seed('seed_culture_generale.xlsx')
+            self.assertEqual((Lecon.objects.count(), Question.objects.count()), (52, 168))
+        self.verifier_seed('seed_culture_generale.xlsx')
+        # « Sport » existe pour plusieurs pays sans que les questions se mélangent
+        self.assertEqual(Lecon.objects.filter(nom='Sport').count(), 7)
+
+        matiere = Matiere.objects.get(nom='Culture Générale')
+        with self.assertNumQueries(4):
+            donnees = self.client.get(f'/api/ena-navigation/arborescence/?matiere_id={matiere.id}').data
+        pays = {p['nom']: p['lecons'] for c in donnees['categories'] for p in c['sous_categories']}
+        self.assertEqual(len(donnees['categories']), 5)
+        self.assertEqual(len(pays), 24)
+        self.assertEqual({lecon['nom']: lecon['nb_questions'] for lecon in pays['Ghana']}, {'Histoire': 3, 'Sport': 3})
+        self.assertEqual(len(pays["Côte d'Ivoire"]), 6)
+        self.assertEqual(donnees['autres_lecons'], [])
+        self.assertEqual(self.client.get('/api/ena-navigation/arborescence/?matiere_id=x').status_code, 400)
+
+    def verifier_seed(self, nom, source='quiz'):
+        for ligne in pd.read_excel(SEED.parent / nom, dtype=str, keep_default_na=False).to_dict('records'):
+            lecon = {'lecon__nom': ligne['lecon_nom']}
+            if ligne['sous_categorie_nom']:
+                lecon['lecon__domaine__sous_categorie__nom'] = ligne['sous_categorie_nom']
+            texte = ligne.get('texte_question') or ligne['texte']
+            question = Question.objects.get(texte=texte, type_source=source, **lecon)
+            attendue = ligne['bonne_reponse'].replace(',', '') or ligne['reponse_attendue']
+            if question.type_question == 'vrai_faux':
+                attendue = {'VRAI': 'A', 'FAUX': 'B'}[attendue]
+            self.assertEqual(bonne_reponse_ena(question, choix_ordonnes(question)), attendue, question.texte)
+
+    def test_lecon_creee_dans_l_admin(self):
+        matiere = Matiere.objects.get(nom='Anglais')
+        donnees = {'nom': 'Reading', 'matiere': matiere.id, 'type_lecon': 'quiz'}
+        creee = self.client.post('/api/lecons/', donnees, format='json')
+        self.assertEqual(creee.status_code, 201, creee.data)
+        self.assertEqual(self.client.post('/api/lecons/', donnees, format='json').status_code, 400)
+        modifiee = self.client.put(f"/api/lecons/{creee.data['id']}/", {**donnees, 'ordre': 3}, format='json')
+        self.assertEqual(modifiee.status_code, 200, modifiee.data)
+
+    def verifier_seed_questions(self):
+        self.verifier_seed('seed_questions_quiz.xlsx')
+        self.verifier_seed('seed_questions_evaluation.xlsx', 'evaluation')
+        for source, questions, lecons in (('quiz', 248, 68), ('evaluation', 85, 12)):
+            self.assertEqual(Question.objects.filter(type_source=source).count(), questions)
+            self.assertEqual(Lecon.objects.filter(type_lecon=source).count(), lecons)
+        self.assertEqual(Matiere.objects.count(), 5)
+        for matiere in Matiere.objects.all():
+            reponse = self.client.post('/api/evaluation/matiere/create/', {
+                'matiere_id': matiere.id, 'nb_questions': 10}, format='json')
+            self.assertEqual(reponse.status_code, 200, reponse.data)
+
+    def test_commande_seed_questions(self):
+        for _ in range(2):
+            call_command('seed_questions', stdout=StringIO())
+        self.verifier_seed_questions()
+
+    def test_commande_sur_une_base_vide(self):
+        Matiere.objects.all().delete()
+        call_command('seed_questions', stdout=StringIO())
+        self.verifier_seed_questions()
+
+    def test_boutons_des_pages_questions(self):
+        """Pages Questions Quiz et Questions Éval, importées deux fois puis complétées par la commande"""
+        for attendu in ('questions_importees', 'questions_existantes'):
+            for url, nom, total in (('import-questions', 'seed_questions_quiz.xlsx', 248),
+                                    ('import-questions-evaluation', 'seed_questions_evaluation.xlsx', 85)):
+                reponse = self.importer((SEED.parent / nom).read_bytes(), url=f'/api/admin/{url}/')
+                self.assertEqual((reponse.status_code, reponse.data['rapport']['erreurs']), (200, []))
+                self.assertEqual(reponse.data['rapport'][attendu], total)
+        call_command('seed_questions', stdout=StringIO())
+        self.verifier_seed_questions()
+
+    def test_mauvais_fichier_refuse(self):
+        quiz = (SEED.parent / 'seed_questions_quiz.xlsx').read_bytes()
+        self.assertEqual(self.importer(quiz, url='/api/admin/import-questions-evaluation/').status_code, 400)
+        self.assertEqual(Question.objects.count(), 0)
+
+    def test_import_general_du_fichier_quiz(self):
+        self.importer_seed('seed_questions_quiz.xlsx')
+        self.assertEqual(Question.objects.count(), 248)

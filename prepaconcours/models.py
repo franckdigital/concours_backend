@@ -205,7 +205,8 @@ class Lecon(models.Model):
     
     class Meta:
         ordering = ['ordre', 'nom']
-        unique_together = ('nom', 'matiere', 'type_lecon')
+        # Le domaine en fait partie : « Sport » peut exister pour chaque pays
+        unique_together = ('nom', 'matiere', 'type_lecon', 'domaine')
         verbose_name = "Leçon"
         verbose_name_plural = "Leçons"
     

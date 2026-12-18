@@ -7,6 +7,8 @@ from rest_framework import status
 import logging
 
 from . import correction
+from .import_questions import importer_questions
+from .recherche_import import trouver_matiere_ena, trouver_ou_creer_lecon
 
 from rest_framework import viewsets
 
@@ -1566,6 +1568,10 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                     for idx, q in enumerate(questions_data):
                         matiere_nom = q.get('matiere_nom', '').lower()
                         lecon_nom = q.get('lecon_nom', '')
+                        if matiere_nom and matiere_nom not in matieres:
+                            matiere = trouver_matiere_ena(matiere_nom)
+                            if matiere:
+                                matieres[matiere_nom] = matiere
                         
                         if matiere_nom and matiere_nom not in matieres:
                             validation_errors.append(f"Ligne {idx + 2}: Matière '{q.get('matiere_nom')}' non trouvée pour le premier tour ENA")
@@ -1602,7 +1608,7 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                             print(f"  - Recherche de la leçon: '{lecon_nom}'")
                             
                             # Trouver ou créer la matière (chercher d'abord par nom insensible à la casse)
-                            matiere = Matiere.objects.filter(nom__iexact=matiere_nom.strip()).first()
+                            matiere = trouver_matiere_ena(matiere_nom)
                             if not matiere:
                                 # Créer la matière si elle n'existe pas
                                 matiere = Matiere.objects.create(
@@ -1642,25 +1648,8 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                     print(f"  ✓ Domaine '{domaine_nom}' créé")
                                 
                             # Trouver ou créer la leçon (type quiz)
-                            # D'abord chercher sans le domaine pour éviter les doublons
-                            lecon = Lecon.objects.filter(nom__iexact=lecon_nom, matiere=matiere, type_lecon='quiz').first()
-                            if lecon:
-                                # Si la leçon existe et qu'on a un domaine, mettre à jour le domaine
-                                if domaine and lecon.domaine != domaine:
-                                    lecon.domaine = domaine
-                                    lecon.save()
-                                    print(f"  ✓ Leçon '{lecon_nom}' mise à jour avec domaine '{domaine_nom}'")
-                            else:
-                                lecon = Lecon.objects.create(
-                                    nom=lecon_nom,
-                                    matiere=matiere,
-                                    domaine=domaine,
-                                    type_lecon='quiz',
-                                    ordre=Lecon.objects.filter(matiere=matiere).count() + 1,
-                                    active=True
-                                )
-                                print(f"  ✓ Leçon '{lecon_nom}' créée" + (f" dans domaine '{domaine_nom}'" if domaine else ""))
-                                
+                            lecon = trouver_ou_creer_lecon(lecon_nom, matiere, 'quiz', domaine)
+
                             if not is_preview:
                                 # Mapping automatique des types de questions (case insensitive)
                                 type_question_mapping = {
@@ -1971,13 +1960,8 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                             continue
                             
                         # Vérifier que la matière existe et est du premier tour ENA
-                        try:
-                            matiere = Matiere.objects.get(
-                                nom__iexact=matiere_nom,
-                                choix_concours='ENA',
-                                tour_ena='premier_tour'
-                            )
-                        except Matiere.DoesNotExist:
+                        matiere = trouver_matiere_ena(matiere_nom)
+                        if not matiere:
                             errors.append({
                                 'ligne': idx + 2,
                                 'erreur': f'Matière "{matiere_nom}" non trouvée pour le premier tour ENA'
@@ -1986,15 +1970,8 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                             
                         if not is_preview:
                             # Créer la leçon
-                            lecon, created = Lecon.objects.get_or_create(
-                                nom__iexact=nom,
-                                matiere=matiere,
-                                defaults={
-                                    'nom': nom,
-                                    'description': description
-                                }
-                            )
-                            if created:
+                            if not Lecon.objects.filter(nom__iexact=nom, matiere=matiere, type_lecon='quiz').exists():
+                                Lecon.objects.create(nom=nom, matiere=matiere, description=description)
                                 created_count += 1
                                 
                         lecons_data.append({
@@ -2725,7 +2702,7 @@ class DomaineViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
 
 class LeconViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les leçons du premier tour ENA"""
-    queryset = Lecon.objects.all()
+    queryset = Lecon.objects.select_related('matiere', 'domaine__sous_categorie__categorie')
     serializer_class = LeconSerializer
     permission_classes = [permissions.IsAuthenticated]
     
@@ -2836,6 +2813,41 @@ class ENANavigationViewSet(viewsets.ViewSet):
         serializer = MatiereSerializer(matieres, many=True)
         return Response(serializer.data)
     
+    @action(detail=False, methods=['get'])
+    def arborescence(self, request):
+        """Toute la hiérarchie d'une matière en un appel : catégories > sous-catégories > leçons de quiz.
+
+        Le domaine est donné à titre indicatif sur chaque leçon. Les leçons sans sous-catégorie
+        sont dans « autres_lecons » ; celles sans question ne sont pas renvoyées.
+        """
+        matiere_id = request.query_params.get('matiere_id', '')
+        if not matiere_id.isdecimal():
+            return Response({'error': 'Paramètre matiere_id requis'}, status=400)
+        matiere = get_object_or_404(Matiere, id=matiere_id, choix_concours='ENA')
+
+        par_sous_categorie, autres = {}, []
+        lecons = Lecon.objects.filter(matiere=matiere, type_lecon='quiz', active=True).select_related(
+            'domaine').annotate(nb=models.Count('questions')).filter(nb__gt=0).order_by('ordre', 'nom')
+        for lecon in lecons:
+            donnees = {'id': lecon.id, 'nom': lecon.nom, 'nb_questions': lecon.nb,
+                       'domaine': lecon.domaine.nom if lecon.domaine else None}
+            if lecon.domaine and not lecon.domaine.active:
+                continue
+            if lecon.domaine and lecon.domaine.sous_categorie_id:
+                par_sous_categorie.setdefault(lecon.domaine.sous_categorie_id, []).append(donnees)
+            else:
+                autres.append(donnees)
+
+        categories = []
+        for categorie in matiere.categories.filter(active=True).prefetch_related('sous_categories'):
+            sous_categories = [
+                {'id': sc.id, 'nom': sc.nom, 'lecons': par_sous_categorie[sc.id]}
+                for sc in categorie.sous_categories.all() if sc.active and sc.id in par_sous_categorie
+            ]
+            if sous_categories:
+                categories.append({'id': categorie.id, 'nom': categorie.nom, 'sous_categories': sous_categories})
+        return Response({'categories': categories, 'autres_lecons': autres})
+
     @action(detail=False, methods=['get'])
     def contenu_par_matiere(self, request):
         """Retourne le contenu disponible pour une matière selon son tour"""
@@ -4458,6 +4470,23 @@ def check_questions_disponibles(request):
         return Response({'error': str(e), 'traceback': traceback.format_exc()}, status=500)
 
 
+def _reponse_import_questions(request, fichier, type_source):
+    """Importe les questions de quiz ou d'évaluation et renvoie le rapport affiché par l'administration"""
+    try:
+        rapport = importer_questions(fichier, type_source)
+    except Exception as erreur:
+        logger.error(f'Erreur import questions {type_source}: {erreur}')
+        return Response({'success': False, 'error': str(erreur)}, status=status.HTTP_400_BAD_REQUEST)
+    ImportExcel.objects.create(
+        utilisateur=request.user,
+        fichier_nom=fichier.name,
+        import_type='questions' if type_source == 'quiz' else 'questions_evaluation',
+        nombre_elements_importes=rapport['questions_importees'],
+        status='completed'
+    )
+    return Response({'success': True, 'rapport': {**rapport, 'erreurs': rapport['erreurs'][:20]}})
+
+
 @api_view(['POST'])
 @permission_classes([permissions.IsAdminUser])
 def import_questions_excel(request):
@@ -4466,168 +4495,10 @@ def import_questions_excel(request):
     Colonnes requises: texte, type_question, matiere_nom, lecon_nom
     Colonnes optionnelles: categorie_nom, sous_categorie_nom, domaine_nom, choix_a, choix_b, choix_c, choix_d, bonne_reponse, explication, reponse_attendue
     """
-    if 'file' not in request.FILES:
-        return Response({
-            'success': False,
-            'error': 'Aucun fichier fourni'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    uploaded_file = request.FILES['file']
-    
-    if not uploaded_file.name.endswith(('.xlsx', '.xls')):
-        return Response({
-            'success': False,
-            'error': 'Format de fichier non supporté. Utilisez un fichier Excel (.xlsx ou .xls)'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    try:
-        import tempfile
-        import pandas as pd
-        
-        # Créer un fichier temporaire
-        with tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx') as tmp_file:
-            for chunk in uploaded_file.chunks():
-                tmp_file.write(chunk)
-            tmp_file_path = tmp_file.name
-        
-        # Lire le fichier Excel
-        df = pd.read_excel(tmp_file_path)
-        
-        # Validation des colonnes requises
-        colonnes_requises = ['texte', 'type_question', 'matiere_nom', 'lecon_nom']
-        colonnes_manquantes = [col for col in colonnes_requises if col not in df.columns]
-        
-        if colonnes_manquantes:
-            os.unlink(tmp_file_path)
-            return Response({
-                'success': False,
-                'error': f'Colonnes manquantes: {", ".join(colonnes_manquantes)}'
-            }, status=status.HTTP_400_BAD_REQUEST)
-        
-        questions_importees = 0
-        questions_echouees = 0
-        erreurs = []
-        
-        for index, row in df.iterrows():
-            try:
-                matiere_nom = str(row['matiere_nom']).strip()
-                lecon_nom = str(row['lecon_nom']).strip()
-                
-                # Colonnes optionnelles de hiérarchie
-                categorie_nom = str(row.get('categorie_nom', '')).strip() if pd.notna(row.get('categorie_nom')) else ''
-                sous_categorie_nom = str(row.get('sous_categorie_nom', '')).strip() if pd.notna(row.get('sous_categorie_nom')) else ''
-                domaine_nom = str(row.get('domaine_nom', '')).strip() if pd.notna(row.get('domaine_nom')) else ''
-                
-                # Trouver ou créer la matière
-                matiere = Matiere.objects.filter(nom__iexact=matiere_nom).first()
-                if not matiere:
-                    erreurs.append(f"Ligne {index+2}: Matière '{matiere_nom}' non trouvée")
-                    questions_echouees += 1
-                    continue
-                
-                # Trouver ou créer le domaine si la hiérarchie est spécifiée
-                domaine = None
-                if categorie_nom and sous_categorie_nom and domaine_nom:
-                    # Chercher ou créer la catégorie
-                    categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
-                    if not categorie:
-                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, active=True)
-                        logger.info(f"Catégorie créée: {categorie_nom} pour matière {matiere_nom}")
-                    
-                    # Chercher ou créer la sous-catégorie
-                    sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
-                    if not sous_categorie:
-                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, active=True)
-                        logger.info(f"Sous-catégorie créée: {sous_categorie_nom} pour catégorie {categorie_nom}")
-                    
-                    # Chercher ou créer le domaine
-                    domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
-                    if not domaine:
-                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, active=True)
-                        logger.info(f"Domaine créé: {domaine_nom} pour sous-catégorie {sous_categorie_nom}")
-                
-                # Trouver ou créer la leçon (type quiz)
-                lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere, 'type_lecon': 'quiz'}
-                if domaine:
-                    lecon_filter['domaine'] = domaine
-                
-                lecon = Lecon.objects.filter(**lecon_filter).first()
-                if not lecon:
-                    # Créer la leçon si elle n'existe pas (type quiz)
-                    lecon = Lecon.objects.create(nom=lecon_nom, matiere=matiere, type_lecon='quiz', domaine=domaine)
-                    logger.info(f"Leçon quiz créée: {lecon_nom} pour matière {matiere_nom}" + (f" dans domaine {domaine_nom}" if domaine else ""))
-                
-                # Récupérer l'image base64 si présente
-                image_base64 = None
-                if pd.notna(row.get('image_base64')) and str(row.get('image_base64', '')).strip():
-                    image_base64 = str(row['image_base64']).strip()
-                
-                # Créer la question (type quiz)
-                question = Question.objects.create(
-                    texte=str(row['texte']).strip(),
-                    type_question=row['type_question'],
-                    type_source='quiz',
-                    matiere=matiere,
-                    lecon=lecon,
-                    image_base64=image_base64,
-                    explication=str(row.get('explication', '')).strip() if pd.notna(row.get('explication')) else None,
-                    reponse_attendue=str(row.get('reponse_attendue', '')).strip() if pd.notna(row.get('reponse_attendue')) else None
-                )
-                
-                # Créer les choix pour les QCM
-                if row['type_question'] in ['choix_unique', 'choix_multiple']:
-                    bonne_reponse = str(row.get('bonne_reponse', '')).upper().strip() if pd.notna(row.get('bonne_reponse')) else ''
-                    
-                    choix_mapping = [
-                        ('choix_a', 'A'),
-                        ('choix_b', 'B'),
-                        ('choix_c', 'C'),
-                        ('choix_d', 'D')
-                    ]
-                    
-                    for col_name, lettre in choix_mapping:
-                        if pd.notna(row.get(col_name)) and str(row[col_name]).strip():
-                            est_correct = lettre in bonne_reponse
-                            Choix.objects.create(
-                                question=question,
-                                texte=str(row[col_name]).strip(),
-                                est_correct=est_correct
-                            )
-                
-                elif row['type_question'] == 'vrai_faux':
-                    bonne_reponse = str(row.get('bonne_reponse', '')).upper().strip() if pd.notna(row.get('bonne_reponse')) else ''
-                    Choix.objects.create(question=question, texte='Vrai', est_correct=(bonne_reponse == 'VRAI'))
-                    Choix.objects.create(question=question, texte='Faux', est_correct=(bonne_reponse == 'FAUX'))
-                
-                questions_importees += 1
-                
-            except Exception as e:
-                erreurs.append(f"Ligne {index+2}: {str(e)}")
-                questions_echouees += 1
-        
-        # Nettoyer le fichier temporaire
-        os.unlink(tmp_file_path)
-        
-        return Response({
-            'success': True,
-            'rapport': {
-                'questions_importees': questions_importees,
-                'questions_echouees': questions_echouees,
-                'erreurs': erreurs[:20]  # Limiter à 20 erreurs
-            }
-        }, status=status.HTTP_200_OK)
-        
-    except Exception as e:
-        logger.error(f'Erreur import questions Excel: {e}')
-        if 'tmp_file_path' in locals():
-            try:
-                os.unlink(tmp_file_path)
-            except:
-                pass
-        return Response({
-            'success': False,
-            'error': str(e)
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+    fichier = request.FILES.get('file')
+    if not fichier:
+        return Response({'success': False, 'error': 'Aucun fichier fourni'}, status=status.HTTP_400_BAD_REQUEST)
+    return _reponse_import_questions(request, fichier, 'quiz')
 
 
 @api_view(['GET'])
@@ -5193,227 +5064,10 @@ def import_questions_evaluation(request):
     
     IMPORTANT: Les questions doivent être liées à une leçon pour être utilisées dans les évaluations ENA.
     """
-    import pandas as pd
-    import tempfile
-    import os
-    
-    if 'file' not in request.FILES:
-        return Response({
-            'success': False,
-            'error': 'Aucun fichier fourni'
-        }, status=status.HTTP_400_BAD_REQUEST)
-    
-    uploaded_file = request.FILES['file']
-    
-    # Sauvegarder temporairement le fichier
-    with tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx') as tmp_file:
-        for chunk in uploaded_file.chunks():
-            tmp_file.write(chunk)
-        tmp_file_path = tmp_file.name
-    
-    try:
-        # Lire le fichier Excel
-        df = pd.read_excel(tmp_file_path, engine='openpyxl')
-        
-        questions_importees = 0
-        questions_echouees = 0
-        erreurs = []
-        
-        for index, row in df.iterrows():
-            try:
-                # Récupérer les données de base
-                texte = str(row.get('texte', '')).strip()
-                type_question = str(row.get('type_question', 'choix_unique')).strip().lower()
-                matiere_nom = str(row.get('matiere_nom', '')).strip()
-                lecon_nom = str(row.get('lecon_nom', '')).strip() if pd.notna(row.get('lecon_nom')) else ''
-                explication = str(row.get('explication', '')).strip() if pd.notna(row.get('explication')) else ''
-                
-                # Colonnes optionnelles de hiérarchie
-                categorie_nom = str(row.get('categorie_nom', '')).strip() if pd.notna(row.get('categorie_nom')) else ''
-                sous_categorie_nom = str(row.get('sous_categorie_nom', '')).strip() if pd.notna(row.get('sous_categorie_nom')) else ''
-                domaine_nom = str(row.get('domaine_nom', '')).strip() if pd.notna(row.get('domaine_nom')) else ''
-                
-                # Champs optionnels avancés
-                reponse_attendue = str(row.get('reponse_attendue', '')).strip() if pd.notna(row.get('reponse_attendue')) else ''
-                correction_mode = str(row.get('correction_mode', 'exacte')).strip().lower() if pd.notna(row.get('correction_mode')) else 'exacte'
-                temps_limite = None
-                if pd.notna(row.get('temps_limite')):
-                    try:
-                        temps_limite = int(row.get('temps_limite'))
-                    except (ValueError, TypeError):
-                        pass
-                
-                # Validation des champs obligatoires
-                if not texte or not matiere_nom:
-                    erreurs.append(f"Ligne {index + 2}: texte ou matiere_nom manquant")
-                    questions_echouees += 1
-                    continue
-                
-                # Valider le type de question
-                types_valides = ['choix_unique', 'choix_multiple', 'vrai_faux', 'texte_court', 'texte_long']
-                if type_question not in types_valides:
-                    erreurs.append(f"Ligne {index + 2}: type_question '{type_question}' invalide. Valeurs acceptées: {', '.join(types_valides)}")
-                    questions_echouees += 1
-                    continue
-                
-                # Valider correction_mode
-                modes_valides = ['exacte', 'mot_cle', 'regex']
-                if correction_mode not in modes_valides:
-                    correction_mode = 'exacte'
-                
-                # Trouver la matière ENA
-                try:
-                    matiere = Matiere.objects.get(nom__iexact=matiere_nom, choix_concours='ENA')
-                except Matiere.DoesNotExist:
-                    # Essayer sans le filtre ENA pour un message d'erreur plus précis
-                    matiere_existe = Matiere.objects.filter(nom__iexact=matiere_nom).exists()
-                    if matiere_existe:
-                        erreurs.append(f"Ligne {index + 2}: Matière '{matiere_nom}' existe mais n'est pas une matière ENA")
-                    else:
-                        erreurs.append(f"Ligne {index + 2}: Matière ENA '{matiere_nom}' non trouvée")
-                    questions_echouees += 1
-                    continue
-                
-                # Trouver ou créer le domaine si la hiérarchie est spécifiée
-                domaine = None
-                if categorie_nom and sous_categorie_nom and domaine_nom:
-                    # Chercher ou créer la catégorie
-                    categorie = Categorie.objects.filter(nom__iexact=categorie_nom, matiere=matiere).first()
-                    if not categorie:
-                        categorie = Categorie.objects.create(nom=categorie_nom, matiere=matiere, active=True)
-                        logger.info(f"Catégorie créée: {categorie_nom} pour matière {matiere_nom}")
-                    
-                    # Chercher ou créer la sous-catégorie
-                    sous_categorie = SousCategorie.objects.filter(nom__iexact=sous_categorie_nom, categorie=categorie).first()
-                    if not sous_categorie:
-                        sous_categorie = SousCategorie.objects.create(nom=sous_categorie_nom, categorie=categorie, active=True)
-                        logger.info(f"Sous-catégorie créée: {sous_categorie_nom} pour catégorie {categorie_nom}")
-                    
-                    # Chercher ou créer le domaine
-                    domaine = Domaine.objects.filter(nom__iexact=domaine_nom, sous_categorie=sous_categorie).first()
-                    if not domaine:
-                        domaine = Domaine.objects.create(nom=domaine_nom, sous_categorie=sous_categorie, active=True)
-                        logger.info(f"Domaine créé: {domaine_nom} pour sous-catégorie {sous_categorie_nom}")
-                
-                # Trouver ou créer la leçon
-                lecon = None
-                if lecon_nom:
-                    # Chercher d'abord avec le domaine si spécifié
-                    lecon_filter = {'nom__iexact': lecon_nom, 'matiere': matiere}
-                    if domaine:
-                        lecon_filter['domaine'] = domaine
-                    
-                    lecon = Lecon.objects.filter(**lecon_filter).first()
-                    if not lecon:
-                        # Créer la leçon si elle n'existe pas (type évaluation)
-                        lecon = Lecon.objects.create(
-                            nom=lecon_nom,
-                            matiere=matiere,
-                            domaine=domaine,
-                            type_lecon='evaluation',
-                            ordre=Lecon.objects.filter(matiere=matiere, type_lecon='evaluation').count() + 1
-                        )
-                        logger.info(f"Leçon '{lecon_nom}' créée pour la matière '{matiere_nom}'" + (f" dans domaine '{domaine_nom}'" if domaine else ""))
-                else:
-                    # Utiliser la première leçon évaluation de la matière ou en créer une par défaut
-                    lecon = Lecon.objects.filter(matiere=matiere, type_lecon='evaluation').first()
-                    if not lecon:
-                        lecon = Lecon.objects.create(
-                            nom=f"Questions {matiere_nom}",
-                            matiere=matiere,
-                            type_lecon='evaluation',
-                            ordre=1
-                        )
-                        logger.info(f"Leçon par défaut créée pour la matière '{matiere_nom}'")
-                
-                # Préparer les données de la question (type évaluation)
-                question_data = {
-                    'texte': texte,
-                    'type_question': type_question,
-                    'type_source': 'evaluation',
-                    'matiere': matiere,
-                    'lecon': lecon,
-                    'explication': explication,
-                    'choix_concours': 'ENA'
-                }
-                
-                # Ajouter les champs optionnels si présents
-                if reponse_attendue and type_question in ['texte_court', 'texte_long']:
-                    question_data['reponse_attendue'] = reponse_attendue
-                    question_data['correction_mode'] = correction_mode
-                
-                if temps_limite:
-                    question_data['temps_limite'] = temps_limite
-                
-                # Créer la question
-                question = Question.objects.create(**question_data)
-                
-                # Créer les choix selon le type de question
-                bonne_reponse = str(row.get('bonne_reponse', '')).upper().strip() if pd.notna(row.get('bonne_reponse')) else ''
-                
-                if type_question in ['choix_unique', 'choix_multiple']:
-                    # Gérer les choix multiples (A,B ou A;B)
-                    bonnes_reponses = [r.strip() for r in bonne_reponse.replace(';', ',').split(',') if r.strip()]
-                    
-                    for lettre in ['a', 'b', 'c', 'd', 'e']:
-                        choix_texte = row.get(f'choix_{lettre}')
-                        if pd.notna(choix_texte) and str(choix_texte).strip():
-                            est_correct = lettre.upper() in bonnes_reponses
-                            Choix.objects.create(
-                                question=question,
-                                texte=str(choix_texte).strip(),
-                                est_correct=est_correct
-                            )
-                
-                elif type_question == 'vrai_faux':
-                    # Créer les choix Vrai/Faux
-                    Choix.objects.create(
-                        question=question,
-                        texte='Vrai',
-                        est_correct=(bonne_reponse == 'VRAI')
-                    )
-                    Choix.objects.create(
-                        question=question,
-                        texte='Faux',
-                        est_correct=(bonne_reponse == 'FAUX')
-                    )
-                
-                questions_importees += 1
-                
-            except Exception as e:
-                erreurs.append(f"Ligne {index + 2}: {str(e)}")
-                questions_echouees += 1
-        
-        # Créer l'enregistrement d'import
-        ImportExcel.objects.create(
-            utilisateur=request.user,
-            fichier_nom=uploaded_file.name,
-            import_type='questions_evaluation',
-            nombre_elements_importes=questions_importees,
-            status='completed'
-        )
-        
-        return Response({
-            'success': True,
-            'rapport': {
-                'questions_importees': questions_importees,
-                'questions_echouees': questions_echouees,
-                'erreurs': erreurs[:20]  # Limiter à 20 erreurs
-            }
-        })
-        
-    except Exception as e:
-        logger.error(f'Erreur import questions évaluation: {e}')
-        return Response({
-            'success': False,
-            'error': str(e)
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-    finally:
-        # Nettoyer le fichier temporaire
-        try:
-            os.unlink(tmp_file_path)
-        except:
-            pass
+    fichier = request.FILES.get('file')
+    if not fichier:
+        return Response({'success': False, 'error': 'Aucun fichier fourni'}, status=status.HTTP_400_BAD_REQUEST)
+    return _reponse_import_questions(request, fichier, 'evaluation')
 
 
 @api_view(['GET'])
