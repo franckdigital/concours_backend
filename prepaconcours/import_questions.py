@@ -15,8 +15,9 @@ from django.db import transaction
 from .correction import TYPES_TEXTE, lettres, vrai_faux
 from .generateur.base import cle
 from .import_complet import MODES_CORRECTION, TYPES_QUESTION, _choix, _entier, _obligatoire, _parmi
-from .models import MATIERES_EXAMEN_NATIONAL, Categorie, Choix, Domaine, Matiere, Question, QuestionExamen, SousCategorie
-from .recherche_import import trouver_matiere_ena, trouver_ou_creer_lecon
+from .models import MATIERES_EXAMEN_NATIONAL, Choix, Matiere, Question, QuestionExamen
+from .recherche_import import trouver_matiere_ena, trouver_ou_creer_domaine, trouver_ou_creer_lecon
+from .rangement import ranger_culture_generale
 
 MATIERES_EXAMEN = [code for code, _ in MATIERES_EXAMEN_NATIONAL]
 
@@ -54,14 +55,8 @@ class _ImportQuiz:
 
     def _domaine(self, ligne, matiere):
         noms = tuple(ligne.get(colonne) for colonne in ('categorie_nom', 'sous_categorie_nom', 'domaine_nom'))
-        if not all(noms):
-            return None
         if (matiere.id, noms) not in self.domaines:
-            parent = {'matiere': matiere}
-            for modele, nom, champ in zip((Categorie, SousCategorie, Domaine), noms, ('categorie', 'sous_categorie', None)):
-                element = modele.objects.filter(nom__iexact=nom, **parent).first() or modele.objects.create(nom=nom, **parent)
-                parent = {champ: element}
-            self.domaines[matiere.id, noms] = element
+            self.domaines[matiere.id, noms] = trouver_ou_creer_domaine(matiere, *noms)
         return self.domaines[matiere.id, noms]
 
     def _lecon(self, nom, matiere, domaine):
@@ -210,6 +205,8 @@ def importer_questions(fichier, type_source, creer_matieres=False):
     if type_source == 'quiz' and 'texte' not in donnees.columns:
         # Le modèle de « Import Excel » nomme cette colonne autrement
         donnees = donnees.rename(columns={'texte_question': 'texte'})
+    if type_source == 'quiz':
+        ranger_culture_generale()  # avant l'import, sinon les questions déjà là seraient ajoutées une seconde fois
     return _importer_lignes(donnees, ('texte', 'type_question', 'matiere_nom'),
                             _ImportQuiz(type_source, creer_matieres))
 

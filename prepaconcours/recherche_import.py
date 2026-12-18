@@ -1,7 +1,7 @@
 """Recherche des matières et des leçons citées dans un fichier Excel importé."""
 import re
 
-from .models import Lecon, Matiere
+from .models import Categorie, Domaine, Lecon, Matiere, SousCategorie
 
 
 def _sans_precision(nom):
@@ -17,6 +17,17 @@ def trouver_matiere_ena(nom):
         return exacte
     proches = [m for m in matieres if _sans_precision(m.nom) == _sans_precision(nom)]
     return proches[0] if len(proches) == 1 else None
+
+
+def trouver_ou_creer_domaine(matiere, categorie, sous_categorie, domaine):
+    """Domaine rangé sous Catégorie > Sous-catégorie ; ce qui manque est créé. None si l'un des trois noms est vide."""
+    if not (categorie and sous_categorie and domaine):
+        return None
+    parent = {'matiere': matiere}
+    for modele, nom, champ in ((Categorie, categorie, 'categorie'), (SousCategorie, sous_categorie, 'sous_categorie'), (Domaine, domaine, None)):
+        element = modele.objects.filter(nom__iexact=nom, **parent).first() or modele.objects.create(nom=nom, **parent)
+        parent = {champ: element}
+    return element
 
 
 def trouver_ou_creer_lecon(nom, matiere, type_lecon, domaine=None):

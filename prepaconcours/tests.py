@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from .correction import bonne_reponse_ena, choix_ordonnes
 from .generateur.base import cle
+from .rangement import ranger_culture_generale
 from .models import Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
@@ -449,7 +450,12 @@ class GenerationTest(TestCase):
                 call_command('seed_questions', dossier=f'{dossier}/questions', stdout=StringIO())
                 self.assertEqual((Question.objects.count(), QuestionExamen.objects.count()), (2000, 240))
             plan = pd.read_excel(f'{dossier}/lecons/plan_lecons_2026-12-18.xlsx')
-        self.assertEqual((len(plan), plan['nombre_questions'].sum()), (20, 1000))
+        self.assertEqual(plan['nombre_questions'].sum(), 1000)
+        rangees = plan[(plan['matiere_nom'] == 'Culture Générale') & (plan['type_lecon'] == 'quiz')]
+        self.assertEqual((len(plan) - len(rangees), rangees['nombre_questions'].sum()), (18, 100))
+        self.assertFalse(rangees[['categorie_nom', 'sous_categorie_nom', 'domaine_nom']].isna().any().any())
+        culture = Question.objects.filter(type_source='quiz', matiere__nom='Culture Générale')
+        self.assertEqual((culture.count(), culture.filter(lecon__domaine__isnull=True).count()), (200, 0))
 
         textes = [cle(t) for modele in (Question, QuestionExamen) for t in modele.objects.values_list('texte', flat=True)]
         self.assertEqual(len(set(textes)), len(textes))
@@ -521,3 +527,27 @@ class SuppressionHierarchieTest(TestCase):
         self.assertEqual((Categorie.objects.count(), Domaine.objects.count(), Question.objects.count()), (0, 0, 0))
         self.assertEqual(list(Lecon.objects.all()), [libre])
         self.assertTrue(Matiere.objects.filter(id=matiere.id).exists())
+
+
+class RangementTest(TestCase):
+    """Questions de culture générale importées avant que le générateur ne connaisse la hiérarchie"""
+
+    def test_ranger_les_anciennes_questions(self):
+        matiere = Matiere.objects.create(nom='Culture Générale', choix_concours='ENA', tour_ena='premier_tour')
+        ancienne = Lecon.objects.create(nom="Capitales d'Afrique 1", matiere=matiere)
+        manuelle = Lecon.objects.create(nom='Actualité', matiere=matiere)
+        evaluation = Lecon.objects.create(nom="Capitales d'Afrique 1", matiere=matiere, type_lecon='evaluation')
+        mali = Question.objects.create(texte='Quelle est la capitale du Mali ?', matiere=matiere, lecon=ancienne, type_source='quiz')
+        togo = Question.objects.create(texte='Quelle est la capitale du Togo ?', matiere=matiere, lecon=ancienne, type_source='quiz')
+        session = SessionQuiz.objects.create(
+            utilisateur=Utilisateur.objects.create_user('c@test.ci', 'x', nom_complet='C'), matiere=matiere, lecon=ancienne, nb_questions=2)
+
+        self.assertEqual([ranger_culture_generale(), ranger_culture_generale()], [2, 0])
+        for question, chemin in ((mali, 'Afrique > Mali > Histoire et géographie > Géographie'),
+                                 (togo, "Afrique > Toute l'Afrique > Histoire et géographie > Capitales")):
+            question.refresh_from_db()
+            self.assertEqual(question.lecon.get_full_path(), f'Culture Générale > {chemin}')
+        session.refresh_from_db()
+        self.assertIsNone(session.lecon)
+        self.assertFalse(Lecon.objects.filter(id=ancienne.id).exists())
+        self.assertEqual(Lecon.objects.filter(id__in=[manuelle.id, evaluation.id], domaine__isnull=True).count(), 2)

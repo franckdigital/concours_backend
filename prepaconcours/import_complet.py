@@ -11,7 +11,7 @@ from django.db import transaction
 from .correction import TYPES_TEXTE, vrai_faux
 from .generateur.base import cle
 from .models import CHOIX_CONCOURS, TOURS_ENA, Choix, Cycle, Lecon, Matiere, Question
-from .recherche_import import trouver_matiere_ena
+from .recherche_import import trouver_matiere_ena, trouver_ou_creer_domaine
 
 FEUILLES = {
     'Cycles': ['nom'],
@@ -99,10 +99,12 @@ def _importer_lecon(ligne):
     nom = _obligatoire(ligne, 'nom')
     matiere = _matiere_premier_tour(ligne)
     type_lecon = _parmi(ligne['type_lecon'], ['quiz', 'evaluation'], 'type_lecon')
-    if Lecon.objects.filter(nom__iexact=nom, matiere=matiere, type_lecon=type_lecon).exists():
+    domaine = trouver_ou_creer_domaine(matiere, *(ligne.get(f'{niveau}_nom') for niveau in ('categorie', 'sous_categorie', 'domaine')))
+    lecons = Lecon.objects.filter(nom__iexact=nom, matiere=matiere, type_lecon=type_lecon)
+    if (lecons.filter(domaine=domaine) if domaine else lecons).exists():
         return False
     Lecon.objects.create(
-        nom=nom, matiere=matiere, type_lecon=type_lecon,
+        nom=nom, matiere=matiere, type_lecon=type_lecon, domaine=domaine,
         description=ligne.get('description') or None, ordre=_entier(ligne, 'ordre') or 0,
     )
     return True

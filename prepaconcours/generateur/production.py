@@ -6,6 +6,7 @@ soit 28 leçons de 50 questions. Chaque texte est unique : dans le lot, dans les
 """
 import random
 import zlib
+from collections import Counter
 from datetime import timedelta
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from openpyxl.utils import get_column_letter
 
 from . import anglais, culture, numerique, organisation, verbale
 from .base import cle, elider
+from .hierarchie import MATIERE as CULTURE_GENERALE, ranger
 
 JOURS_PAR_SEMAINE = 7
 QUESTIONS_PAR_LECON = 50
@@ -136,12 +138,20 @@ def produire(date, deja_vus, par_jour=200, jours=JOURS_PAR_SEMAINE, examen=1000,
             for ordre, (nom_lecon, numero, jour) in enumerate(plan, start=1):
                 questions = [lots[numero].pop() for _ in range(QUESTIONS_PAR_LECON)]
                 jour_prevu = date + timedelta(days=jour - 1)
-                lignes += [_ligne(q, matiere_nom=nom, lecon_nom=nom_lecon, jour=jour, date_generation=date) for q in questions]
+                nouvelles = [_ligne(q, matiere_nom=nom, lecon_nom=nom_lecon, jour=jour, date_generation=date) for q in questions]
+                lignes += nouvelles
+                if type_source == 'quiz' and nom == CULTURE_GENERALE:
+                    for ligne in nouvelles:
+                        placer(ligne)
+                    continue
                 lecons.append({
                     'nom': nom_lecon, 'matiere_nom': nom, 'type_lecon': type_source, 'ordre': 100 + ordre,
                     'description': f'{QUESTIONS_PAR_LECON} questions : {themes[numero][0].lower()}',
                     'nombre_questions': len(questions), 'jour': jour, 'date_prevue': jour_prevu, 'date_generation': date,
                 })
+
+            if type_source == 'quiz' and nom == CULTURE_GENERALE:
+                lecons += lecons_de_la_hierarchie(lignes, date)
 
     examens = {}
     for epreuve, composants in EXAMENS:
@@ -152,6 +162,22 @@ def produire(date, deja_vus, par_jour=200, jours=JOURS_PAR_SEMAINE, examen=1000,
             q, matiere_combinee=epreuve, theme=theme, difficulte='moyen', temps_limite_secondes=90 if q['type'] != 'choix_multiple' else 120,
             active='OUI', validee='OUI', date_generation=date) for theme, q in questions]
     return sources['quiz'], sources['evaluation'], examens, lecons
+
+
+HIERARCHIE = ('categorie_nom', 'sous_categorie_nom', 'domaine_nom', 'lecon_nom')
+
+
+def placer(ligne):
+    """Remplace la leçon d'une question de culture générale par sa place dans la hiérarchie"""
+    ligne.update(zip(HIERARCHIE, ranger(ligne['texte'], ligne['explication'], ligne['lecon_nom'])))
+
+
+def lecons_de_la_hierarchie(lignes, date):
+    """Plan de la culture générale : une ligne par leçon, avec le nombre de questions ajoutées cette semaine"""
+    comptes = Counter(tuple(ligne[colonne] for colonne in HIERARCHIE) for ligne in lignes)
+    return [{**dict(zip(HIERARCHIE, place)), 'nom': place[-1], 'matiere_nom': CULTURE_GENERALE, 'type_lecon': 'quiz', 'ordre': 100 + ordre,
+             'description': f'{place[1]} : {place[-1].lower()}', 'nombre_questions': nombre, 'date_generation': date}
+            for ordre, (place, nombre) in enumerate(sorted(comptes.items()), start=1)]
 
 
 def _ligne(question, **autres):
@@ -248,7 +274,7 @@ def ecrire_lecons(dossier, date, lots, par_jour, jours):
     classeur = Workbook()
     feuille = classeur.active
     feuille.title = 'Lecons'
-    ecrire_feuille(feuille, ['nom', 'matiere_nom', 'type_lecon', 'description', 'ordre', 'nombre_questions', 'jour', 'date_prevue', 'date_generation'], lecons)
+    ecrire_feuille(feuille, ['nom', 'matiere_nom', 'type_lecon', 'categorie_nom', 'sous_categorie_nom', 'domaine_nom', 'description', 'ordre', 'nombre_questions', 'jour', 'date_prevue', 'date_generation'], lecons)
 
     calcul = classeur.create_sheet('Calcul')
     ecrire_feuille(calcul, ['matiere_nom', 'type_lecon', 'questions_par_jour', 'jours', 'questions_par_semaine', 'questions_par_lecon',
@@ -264,6 +290,7 @@ def ecrire_lecons(dossier, date, lots, par_jour, jours):
         '',
         f'Une leçon contient {QUESTIONS_PAR_LECON} questions, le maximum d\'une tentative.',
         f'{par_jour} questions par jour = {par_jour // QUESTIONS_PAR_LECON} leçons par jour, pour chaque matière et chaque type.',
+        'Quiz de culture générale : les questions sont réparties par pays et par domaine, les leçons sont donc de taille variable.',
         'Import facultatif : administration > Import Excel > « Jeu de données complet ».',
         'L\'import des questions crée lui-même les leçons manquantes.',
     ])

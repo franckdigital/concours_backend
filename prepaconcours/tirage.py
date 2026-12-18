@@ -106,9 +106,14 @@ def _lecons_avec_nouveautes(user, matiere):
     traitees = dict(ReponseTentative.objects.filter(
         tentative__utilisateur=user, question__matiere=matiere, question__type_source='quiz',
     ).values_list('question__lecon_id').annotate(n=Count('question_id', distinct=True)))
-    lecons = Lecon.objects.filter(matiere=matiere, type_lecon='quiz', active=True).annotate(
+    lecons = Lecon.objects.filter(matiere=matiere, type_lecon='quiz', active=True).select_related('domaine__sous_categorie').annotate(
         total=Count('questions', filter=Q(questions__type_source='quiz'))).filter(total__gt=0)
     return [(lecon, lecon.total, lecon.total - traitees.get(lecon.id, 0)) for lecon in lecons]
+
+
+def _nom_complet(lecon):
+    """« Histoire (Mali) » : le même nom de leçon sert pour plusieurs pays"""
+    return f'{lecon.nom} ({lecon.domaine.sous_categorie.nom})' if lecon.domaine and lecon.domaine.sous_categorie else lecon.nom
 
 
 def suite(user, session):
@@ -149,16 +154,16 @@ def suite(user, session):
     autres = []
     for lecon, total, nouvelles in lecons:
         if lecon.id == session.lecon_id:
-            retour['meme_lecon'] = {'lecon': lecon.id, 'lecon_nom': lecon.nom, 'disponibles': total, 'nouvelles': nouvelles,
+            retour['meme_lecon'] = {'lecon': lecon.id, 'lecon_nom': _nom_complet(lecon), 'disponibles': total, 'nouvelles': nouvelles,
                                     'nb_questions': min(maximum, nouvelles)}
         elif nouvelles:
             # La leçon qui a le plus de nouveautés ; à égalité, la suivante dans la matière
             autres.append((-nouvelles, lecon.ordre <= ordre, lecon.ordre, lecon.id, lecon, total, nouvelles))
     if autres:
         *_, lecon, total, nouvelles = min(autres, key=lambda a: a[:4])
-        retour['proposition'] = {'mode': 'lecon', 'lecon': lecon.id, 'lecon_nom': lecon.nom, 'disponibles': total, 'nouvelles': nouvelles,
+        retour['proposition'] = {'mode': 'lecon', 'lecon': lecon.id, 'lecon_nom': _nom_complet(lecon), 'disponibles': total, 'nouvelles': nouvelles,
                                  'nb_questions': min(maximum, nouvelles)}
-        retour['message'] = f'Nous vous proposons « {lecon.nom} » : {nouvelles} questions que vous n\'avez jamais traitées.'
+        retour['message'] = f'Nous vous proposons « {_nom_complet(lecon)} » : {nouvelles} questions que vous n\'avez jamais traitées.'
     else:
         total = sum(total for _, total, _ in lecons)
         nouvelles = sum(nouvelles for *_, nouvelles in lecons)
