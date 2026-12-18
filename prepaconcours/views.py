@@ -235,7 +235,24 @@ def user_stats(request):
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 
-class SessionQuizViewSet(viewsets.ModelViewSet):
+class EcritureAdminMixin:
+    """
+    Réserve aux administrateurs la création, la modification et la suppression.
+    Les autres actions gardent les permissions du ViewSet. `actions_ecriture` permet
+    de restreindre la liste, `actions_admin` d'ajouter des actions personnalisées.
+    """
+    actions_ecriture = ('create', 'update', 'partial_update', 'destroy')
+    actions_admin = ()
+
+    def get_permissions(self):
+        if self.action in (*self.actions_ecriture, *self.actions_admin):
+            return [permissions.IsAdminUser()]
+        return super().get_permissions()
+
+
+class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+    # Le candidat crée une session puis passe par submit_answer/finish
+    actions_ecriture = ('update', 'partial_update', 'destroy')
     queryset = SessionQuiz.objects.all()
     serializer_class = SessionQuizSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -851,20 +868,6 @@ class SessionQuizViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-class EcritureAdminMixin:
-    """
-    Réserve aux administrateurs la création, la modification et la suppression.
-    Les autres actions gardent les permissions du ViewSet. `actions_admin` permet
-    d'ajouter des actions personnalisées à protéger.
-    """
-    actions_admin = ()
-
-    def get_permissions(self):
-        if self.action in ('create', 'update', 'partial_update', 'destroy', *self.actions_admin):
-            return [permissions.IsAdminUser()]
-        return super().get_permissions()
-
-
 class CycleViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Cycle.objects.all()
     serializer_class = CycleSerializer
@@ -985,7 +988,8 @@ from django.http import HttpResponse
 import io
 from reportlab.pdfgen import canvas
 
-class TentativeViewSet(viewsets.ModelViewSet):
+class TentativeViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+    actions_ecriture = ('destroy',)
     queryset = Tentative.objects.all()
     serializer_class = TentativeSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -1360,7 +1364,8 @@ class TentativeViewSet(viewsets.ModelViewSet):
             return self.get_paginated_response(data)
         return Response(data, status=status.HTTP_200_OK)
 
-class ReponseTentativeViewSet(viewsets.ModelViewSet):
+class ReponseTentativeViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+    actions_ecriture = ('update', 'partial_update', 'destroy')
     queryset = ReponseTentative.objects.all()
     serializer_class = ReponseTentativeSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -1380,11 +1385,13 @@ class ReponseTentativeViewSet(viewsets.ModelViewSet):
 
     def perform_create(self, serializer):
         self._verifier_tentative(serializer)
-        serializer.save()
-
-    def perform_update(self, serializer):
-        self._verifier_tentative(serializer)
-        serializer.save()
+        # La correction est calculée ici, jamais fournie par le candidat
+        question = serializer.validated_data['question']
+        choix = serializer.validated_data.get('choix')
+        est_correct = None
+        if choix and question.type_question in ('choix_unique', 'vrai_faux'):
+            est_correct = choix.question_id == question.id and choix.est_correct
+        serializer.save(est_correct=est_correct)
 
 class CertificatViewSet(viewsets.ModelViewSet):
     queryset = Certificat.objects.all()
@@ -3182,8 +3189,8 @@ class QuestionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
 
 # === ViewSets pour le système d'examens ENA ===
 
-class EvaluationViewSet(viewsets.ModelViewSet):
-    """ViewSet pour les évaluations ENA"""
+class EvaluationViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+    """ViewSet pour les évaluations ENA (lecture seule pour les candidats)"""
     queryset = Evaluation.objects.all()
     serializer_class = EvaluationSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -6250,8 +6257,11 @@ class QuestionFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         return queryset
 
 
-class SessionQuizFPViewSet(viewsets.ModelViewSet):
-    """ViewSet pour les Sessions de Quiz Fonction Publique"""
+class SessionQuizFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+    """
+    ViewSet pour les Sessions de Quiz Fonction Publique.
+    Le candidat passe par fp/lecons/<id>/start_quiz, submit_answer et finish.
+    """
     serializer_class = SessionQuizFPSerializer
     permission_classes = [permissions.IsAuthenticated]
     

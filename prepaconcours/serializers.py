@@ -409,6 +409,8 @@ class TentativeSerializer(serializers.ModelSerializer):
     class Meta:
         model = Tentative
         fields = '__all__'
+        # Calculés par le serveur à la fin du quiz
+        read_only_fields = ('score', 'terminee')
         extra_kwargs = {
             'cycle': {'required': False, 'allow_null': True},
             'choix_concours': {'required': False}
@@ -430,6 +432,8 @@ class SessionQuizSerializer(serializers.ModelSerializer):
     class Meta:
         model = SessionQuiz
         fields = '__all__'
+        # Calculés ou choisis par le serveur
+        read_only_fields = ('score', 'statut', 'date_fin', 'questions')
     
     def get_bonnes_reponses(self, obj):
         """Calcule le nombre de bonnes réponses depuis ReponseTentative"""
@@ -470,6 +474,7 @@ class ReponseTentativeSerializer(serializers.ModelSerializer):
     class Meta:
         model = ReponseTentative
         fields = '__all__'
+        read_only_fields = ('est_correct',)
 
 class CertificatSerializer(serializers.ModelSerializer):
     class Meta:
