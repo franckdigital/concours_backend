@@ -13,12 +13,22 @@ https://docs.djangoproject.com/en/4.2/ref/settings/
 import os
 from pathlib import Path
 
-# Charger les variables d'environnement depuis .env (optionnel)
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except ImportError:
-    pass  # python-dotenv non installé, utiliser les variables d'environnement système
+from django.core.exceptions import ImproperlyConfigured
+from dotenv import load_dotenv
+
+# Charger les variables d'environnement depuis le fichier .env, à côté de manage.py
+# (non suivi par Git, voir .env.example)
+load_dotenv(Path(__file__).resolve().parent.parent / '.env')
+
+
+def env_requise(nom):
+    """Lit une variable secrète ; refuse de démarrer si elle est absente"""
+    if nom not in os.environ:
+        raise ImproperlyConfigured(
+            f"Variable {nom} manquante : ajoutez-la au fichier .env (modèle : .env.example)."
+        )
+    return os.environ[nom]
+
 
 import pymysql
 pymysql.install_as_MySQLdb()
@@ -31,7 +41,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 # See https://docs.djangoproject.com/en/4.2/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-knj9wnkh%!*5a*lr4(g0d=mwtygm_@+uqj*7(*_!6&8n$pa#h+'
+SECRET_KEY = env_requise('DJANGO_SECRET_KEY')
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -59,9 +69,9 @@ DEFAULT_FROM_EMAIL = 'votre_email@gmail.com'
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 
 # Configuration CinetPay
-CINETPAY_API_KEY = os.environ.get('CINETPAY_API_KEY', '146568214666e323728ed8f0.52747552')
-CINETPAY_SITE_ID = os.environ.get('CINETPAY_SITE_ID', '105893574')
-CINETPAY_SECRET_KEY = os.environ.get('CINETPAY_SECRET_KEY', '67618823966461245c58501.39881973')
+CINETPAY_API_KEY = env_requise('CINETPAY_API_KEY')
+CINETPAY_SITE_ID = env_requise('CINETPAY_SITE_ID')
+CINETPAY_SECRET_KEY = env_requise('CINETPAY_SECRET_KEY')
 
 # URL de base de l'application (à configurer selon l'environnement)
 #APP_BASE_URL = os.environ.get('APP_BASE_URL', 'http://localhost:8000')
@@ -199,7 +209,7 @@ DATABASES = {
          'ENGINE': 'django.db.backends.mysql',
          'NAME': 'concours',
          'USER': 'root',
-         'PASSWORD': 'xamil@IFE2025',
+         'PASSWORD': env_requise('DB_PASSWORD'),
          #'PASSWORD': '',
          'HOST': 'localhost',
          'PORT': '3306',
@@ -312,5 +322,5 @@ EMAIL_HOST = 'smtp.gmail.com'
 EMAIL_PORT = 587
 EMAIL_USE_TLS = True
 EMAIL_HOST_USER = 'franckalain.digital@gmail.com'
-EMAIL_HOST_PASSWORD = 'khur fful inlo khvl'
+EMAIL_HOST_PASSWORD = env_requise('EMAIL_HOST_PASSWORD')
 DEFAULT_FROM_EMAIL = 'Prépa Concours CI <franckalain.digital@gmail.com>'

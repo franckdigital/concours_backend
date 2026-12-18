@@ -1,2 +1,8 @@
 __pycache__/
 *.pyc
+
+# Secrets et bases locales
+.env
+.env.*
+!.env.example
+*.sqlite3

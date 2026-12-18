@@ -10,4 +10,4 @@ reportlab==4.4.7
 Requests==2.32.5
 openpyxl>=3.1
 tablib>=3.5
-
+python-dotenv>=1.0
