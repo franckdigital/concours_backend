@@ -6,9 +6,10 @@ from django.shortcuts import get_object_or_404
 from rest_framework import status
 import logging
 
-from . import correction
+from . import correction, tirage
 from .import_questions import importer_questions, importer_questions_examen
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_lecon
+from .suivi import ListeQuestionsMixin, suivi
 
 from rest_framework import viewsets
 
@@ -34,13 +35,13 @@ from .models import (
     Lecon, ContenuPedagogique, SessionZoomLive,
     Evaluation, ExamenNational, SessionExamen, ParticipationExamen,
     ConfigurationComposition, QuestionExamen, SessionComposition, ReponseComposition,
-    Categorie, SousCategorie, Domaine,
+    Categorie, SousCategorie, Domaine, MATIERES_EXAMEN_NATIONAL,
     # Cours Fonction Publique
     MatiereCoursFP, LeconCoursFP
 )
 from .serializers import (
     CycleSerializer, MatiereSerializer, UtilisateurSerializer,
-    QuestionSerializer, QuestionCreateUpdateSerializer, QuestionDetailSerializer, QuestionPassageSerializer, ChoixSerializer,
+    QuestionSerializer, QuestionListeSerializer, QuestionCreateUpdateSerializer, QuestionDetailSerializer, QuestionPassageSerializer, ChoixSerializer,
     TentativeSerializer, ReponseTentativeSerializer, CertificatSerializer, ImportExcelSerializer, SessionQuizSerializer,
     LeconSerializer, ContenuPedagogiqueSerializer, SessionZoomLiveSerializer,
     EvaluationSerializer, ExamenNationalSerializer, ClassementExamenSerializer,
@@ -332,60 +333,48 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
             return Response({'detail': str(e), 'traceback': traceback.format_exc()}, status=500)
 
     def perform_create(self, serializer):
-        import traceback
-        try:
-            user = self.request.user
-            matiere = serializer.validated_data.get('matiere')
-            lecon = serializer.validated_data.get('lecon')
-            nb_questions = serializer.validated_data.get('nb_questions', 10)
-            choix_concours = serializer.validated_data.get('choix_concours', 'ENA')
-            
-            logger.info(f"[SESSION QUIZ] Création session - matiere: {matiere}, lecon: {lecon}, nb_questions: {nb_questions}")
-            
-            # Pour ENA et FP, on filtre par leçon si spécifiée, sinon par matière
-            if lecon:
-                questions = list(Question.objects.filter(lecon=lecon))
-                filter_desc = f"leçon {lecon.nom}"
-                logger.info(f"[SESSION QUIZ] Filtrage par leçon '{lecon.nom}' (id={lecon.id}) - {len(questions)} questions trouvées")
-            elif matiere:
-                questions = list(Question.objects.filter(matiere=matiere))
-                filter_desc = f"matière {matiere.nom}"
-                logger.info(f"[SESSION QUIZ] Filtrage par matière '{matiere.nom}' (id={matiere.id}) - {len(questions)} questions trouvées")
-            else:
-                raise serializers.ValidationError({'detail': "Matière ou leçon requise pour créer une session."})
-            
-            # Debug: afficher les IDs des questions trouvées
-            if questions:
-                logger.info(f"[SESSION QUIZ] Questions disponibles: {[q.id for q in questions[:10]]}...")
-            else:
-                logger.warning(f"[SESSION QUIZ] AUCUNE question trouvée pour {filter_desc}")
-                # Vérifier combien de questions existent au total pour cette matière
-                if matiere:
-                    total_matiere = Question.objects.filter(matiere=matiere).count()
-                    logger.warning(f"[SESSION QUIZ] Total questions pour matière {matiere.nom}: {total_matiere}")
-                if lecon:
-                    total_lecon = Question.objects.filter(lecon=lecon).count()
-                    questions_sans_lecon = Question.objects.filter(matiere=lecon.matiere, lecon__isnull=True).count()
-                    logger.warning(f"[SESSION QUIZ] Questions avec leçon {lecon.nom}: {total_lecon}, sans leçon: {questions_sans_lecon}")
-            
-            if len(questions) < nb_questions:
-                raise serializers.ValidationError({
-                    'nb_questions': f"Pas assez de questions pour {filter_desc}. Disponibles: {len(questions)}, demandées: {nb_questions}"
-                })
-            
-            # Sélectionner aléatoirement les questions
-            selected = random.sample(questions, nb_questions)
-            instance = serializer.save(utilisateur=user)
-            instance.questions.set([q.id for q in selected])
-            instance.save()
-            
-        except Exception as e:
-            print('[SESSION QUIZ CREATE ERROR]', e)
-            print(traceback.format_exc())
-            from rest_framework.response import Response
-            from rest_framework import status
-            raise serializers.ValidationError({'detail': str(e), 'traceback': traceback.format_exc()})
+        """
+        Tire les questions : jamais traitées d'abord, puis anciennes. Sans leçon, le quiz mélange toute la matière.
+        Le nombre demandé est ramené à ce qui est possible (questions en base, 50 par tentative, 200 par jour).
+        """
+        user = self.request.user
+        matiere = serializer.validated_data.get('matiere')
+        lecon = serializer.validated_data.get('lecon')
+        nombre = serializer.validated_data.get('nb_questions', 10)
+        if serializer.validated_data.get('choix_concours', 'ENA') == 'ENA':
+            type_source = lecon.type_lecon if lecon else 'quiz'
+            matiere = lecon.matiere if lecon else matiere
+            questions = Question.objects.filter(type_source=type_source, **({'lecon': lecon} if lecon else {'matiere': matiere}))
+            nombre = tirage.nombre_autorise(user, matiere, type_source, nombre)
+        else:
+            questions = Question.objects.filter(**({'lecon': lecon} if lecon else {'matiere': matiere}))
+        tirees = tirage.tirer_questions(user, questions, nombre)
+        if not tirees:
+            raise serializers.ValidationError({'detail': "Aucune question n'est encore disponible pour ce quiz."})
+        with transaction.atomic():
+            serializer.save(utilisateur=user, matiere=matiere, nb_questions=len(tirees)).questions.set(tirees)
 
+    @action(detail=False, methods=['get'])
+    def limites(self, request):
+        """Questions encore possibles aujourd'hui, par matière du premier tour : ?type_source=quiz ou evaluation"""
+        type_source = request.query_params.get('type_source', 'quiz')
+        if type_source not in tirage.LIBELLES:
+            return Response({'detail': 'type_source invalide.'}, status=status.HTTP_400_BAD_REQUEST)
+        faites = tirage.limites_du_jour(request.user, type_source)
+        return Response({
+            'limite': tirage.LIMITE_PAR_JOUR,
+            'maximum_par_tentative': tirage.MAX_PAR_TENTATIVE,
+            'matieres': [{'matiere': m.id, 'faites': faites.get(m.id, 0), 'restantes': max(tirage.LIMITE_PAR_JOUR - faites.get(m.id, 0), 0)}
+                         for m in Matiere.objects.filter(choix_concours='ENA', tour_ena='premier_tour')],
+        })
+
+    @action(detail=True, methods=['get'])
+    def suite(self, request, pk=None):
+        """Après un quiz ou une évaluation : questions restantes aujourd'hui et quiz suivant proposé"""
+        session = self.get_object()
+        if session.choix_concours != 'ENA' or not session.matiere:
+            return Response({'detail': 'Réservé aux quiz et évaluations ENA.'}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(tirage.suite(request.user, session))
 
     @action(detail=True, methods=['get'])
     def questions(self, request, pk=None):
@@ -393,7 +382,7 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         session = self.get_object()
         logger.debug(f"SessionQuiz found: {session.id} (utilisateur: {getattr(session, 'utilisateur', None)})")
         # Prefetch 'choix' for all questions in the session
-        questions = session.questions.all().prefetch_related('choix')
+        questions = tirage.questions_ordonnees(session, session.questions.all().select_related('matiere').prefetch_related('choix'))
         # Les réponses ne partent qu'une fois le quiz terminé (l'administration les voit toujours)
         visible = session.statut == 'terminee' or request.user.is_staff
         serializer = QuestionDetailSerializer if visible else QuestionPassageSerializer
@@ -488,6 +477,9 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
             if not reponse:
                 if session.statut != 'en_cours':
                     return Response({'detail': 'Ce quiz est terminé.', 'code': 'terminee'}, status=409)
+                # Plusieurs quiz peuvent avoir été ouverts avant d'atteindre la limite
+                if session.choix_concours == 'ENA' and not tirage.questions_restantes(request.user, question.matiere_id, question.type_source):
+                    raise tirage.LimiteAtteinte(question.matiere, question.type_source)
 
                 donnee = str(request.data.get('reponse_choisie') or '')
                 texte = None
@@ -544,26 +536,25 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def reinit(self, request, pk=None):
+        """Repasser le même quiz : mêmes questions, dans un autre ordre"""
         session = self.get_object()
-        if session.statut == 'en_cours':
-            session.statut = 'reinitialisee'
-            session.date_fin = timezone.now()
-           # Réinitialiser la session
-        new_session = SessionQuiz.objects.create(
-            utilisateur=session.utilisateur,
-            cycle=session.cycle,
-            choix_concours=session.choix_concours,
-            matiere=session.matiere,
-            lecon=session.lecon,
-            nb_questions=session.nb_questions
-        )
-        
-        # Copier les questions de l'ancienne session
-        new_session.questions.set(session.questions.all())
-        new_session.save()
-        serializer = self.get_serializer(new_session)
-        return Response(serializer.data)
-    
+        questions = list(session.questions.values_list('id', flat=True))
+        if not questions:
+            return Response({'detail': 'Les questions de ce quiz ont été supprimées.'}, status=status.HTTP_400_BAD_REQUEST)
+        if session.choix_concours == 'ENA' and session.matiere:
+            random.shuffle(questions)
+            questions = questions[:tirage.nombre_autorise(request.user, session.matiere, tirage.type_de_session(session), len(questions))]
+        with transaction.atomic():
+            if session.statut == 'en_cours':
+                session.statut = 'reinitialisee'
+                session.date_fin = timezone.now()
+                session.save(update_fields=['statut', 'date_fin'])
+            nouvelle = SessionQuiz.objects.create(
+                utilisateur=session.utilisateur, cycle=session.cycle, choix_concours=session.choix_concours,
+                matiere=session.matiere, lecon=session.lecon, nb_questions=len(questions))
+            nouvelle.questions.set(questions)
+        return Response(self.get_serializer(nouvelle).data)
+
     @action(detail=True, methods=['post'], url_path='finish')
     def finish_quiz(self, request, pk=None):
         """Termine le quiz et calcule le score sur toutes les questions de la session."""
@@ -626,7 +617,7 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
                 )
             
             # Récupérer toutes les questions de la session ET leurs réponses
-            questions_session = session.questions.all().order_by('id')
+            questions_session = tirage.questions_ordonnees(session, session.questions.all())
             
             corrections_data = []
             
@@ -756,9 +747,11 @@ class UtilisateurViewSet(viewsets.ModelViewSet):
         return Response({'detail': f"Utilisateur {'activé' if user.is_active else 'désactivé'}.", 'is_active': user.is_active})
 
 
-class QuestionViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
-    queryset = Question.objects.all().prefetch_related('choix')
+class QuestionViewSet(ListeQuestionsMixin, SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
+    queryset = Question.objects.select_related('matiere', 'lecon__domaine__sous_categorie__categorie', 'lecon__matiere').prefetch_related('choix')
     serializer_class = QuestionSerializer
+    serializer_liste = QuestionListeSerializer
+    champs_recherche = ('texte', 'matiere__nom', 'lecon__nom')
     # La banque contient les réponses : les candidats passent par sessions_quiz
     permission_classes = [permissions.IsAdminUser]
 
@@ -772,7 +765,16 @@ class QuestionViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.Mod
         if matiere_id:
             queryset = queryset.filter(matiere_id=matiere_id)
             
-        return queryset
+        return queryset.order_by('-id')
+
+    @action(detail=False, methods=['get'])
+    def suivi(self, request):
+        """Total par matière et par semaine, dernier ajout et prochain ajout prévu : ?type_source=quiz ou evaluation"""
+        type_source = request.query_params.get('type_source', 'quiz')
+        matieres = Matiere.objects.filter(
+            models.Q(choix_concours='ENA', tour_ena='premier_tour') | models.Q(questions__type_source=type_source)
+        ).distinct().order_by('nom').values_list('id', 'nom')
+        return Response(suivi(Question.objects.filter(type_source=type_source), 'date_ajout', 'matiere_id', matieres))
 
     def get_serializer_class(self):
         if self.action == 'retrieve' or self.action == 'detail':
@@ -2644,7 +2646,7 @@ class RequestIPResetView(APIView):
 
 # --- ViewSets pour la hiérarchie Catégorie > SousCategorie > Domaine ---
 
-class CategorieViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+class CategorieViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les catégories (niveau 1 de la hiérarchie)"""
     queryset = Categorie.objects.all()
     serializer_class = CategorieSerializer
@@ -2926,9 +2928,11 @@ class ENANavigationViewSet(viewsets.ViewSet):
 
 # === ViewSets pour les questions d'examen national ===
 
-class QuestionExamenViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
+class QuestionExamenViewSet(ListeQuestionsMixin, SuppressionMultipleMixin, EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour la gestion des questions d'examen national ENA"""
-    actions_admin = ('valider_questions', 'list', 'retrieve')  # contient les bonnes réponses
+    serializer_liste = QuestionExamenDetailSerializer
+    champs_recherche = ('texte', 'code_question', 'choix_a', 'choix_b', 'choix_c', 'choix_d')
+    actions_admin = ('valider_questions', 'list', 'retrieve', 'suivi')  # contient les bonnes réponses
     queryset = QuestionExamen.objects.all()
     serializer_class = QuestionExamenSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -2964,7 +2968,15 @@ class QuestionExamenViewSet(SuppressionMultipleMixin, EcritureAdminMixin, viewse
             queryset = queryset.filter(validee=validee.lower() == 'true')
         
         return queryset.order_by('matiere_combinee', 'code_question')
-    
+
+    @action(detail=False, methods=['get'])
+    def suivi(self, request):
+        """Total par épreuve et par semaine, dernier ajout et prochain ajout prévu"""
+        epreuves = QuestionExamen.objects.order_by().values_list('matiere_combinee', flat=True).distinct()
+        noms = dict(MATIERES_EXAMEN_NATIONAL)
+        noms.update({code: code or 'Sans matière' for code in epreuves if code not in noms})
+        return Response(suivi(QuestionExamen.objects.all(), 'date_creation', 'matiere_combinee', list(noms.items()), objectif=None))
+
     @action(detail=False, methods=['get'])
     def statistiques(self, request):
         """Retourne les statistiques des questions d'examen"""
@@ -3869,9 +3881,17 @@ class SessionCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         """
         config = ConfigurationComposition.objects.filter(matiere_combinee=matiere_combinee, est_actif=True).first()
         nombre = config.nombre_questions if config else self.NOMBRE_QUESTIONS.get(matiere_combinee, 40)
-        return list(QuestionExamen.objects.filter(
-            matiere_combinee=matiere_combinee, active=True
-        ).order_by('?').values_list('id', flat=True)[:max(nombre, 0)])
+        questions = list(QuestionExamen.objects.filter(
+            matiere_combinee=matiere_combinee, active=True).order_by().values_list('id', flat=True))
+        # Les questions jamais vues d'abord, puis celles des compositions les plus anciennes
+        derniere_fois = {}
+        for rang, ids in enumerate(self.get_queryset().filter(matiere_combinee=matiere_combinee).order_by('id').values_list('questions_ids', flat=True)):
+            derniere_fois.update(dict.fromkeys(ids or [], rang))
+        random.shuffle(questions)
+        questions.sort(key=lambda q: derniere_fois.get(q, -1))
+        tirees = questions[:max(nombre, 0)]
+        random.shuffle(tirees)
+        return tirees
 
     def _session_verrouillee(self, pk):
         """À appeler dans une transaction : aucune réponse ne peut s'intercaler pendant la clôture"""

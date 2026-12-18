@@ -9,6 +9,7 @@ import pandas as pd
 from django.db import transaction
 
 from .correction import TYPES_TEXTE, vrai_faux
+from .generateur.base import cle
 from .models import CHOIX_CONCOURS, TOURS_ENA, Choix, Cycle, Lecon, Matiere, Question
 from .recherche_import import trouver_matiere_ena
 
@@ -123,8 +124,8 @@ def _choix(ligne, type_question):
     textes = {lettre: texte for lettre, texte in textes.items() if texte}
     if len(textes) < 2:
         raise ValueError("au moins deux choix sont nécessaires")
-    if len({texte.lower() for texte in textes.values()}) < len(textes):
-        raise ValueError("deux choix sont identiques")
+    if len({cle(texte) for texte in textes.values()}) < len(textes):
+        raise ValueError("deux choix sont identiques (les accents et les majuscules ne comptent pas)")
     bonnes = {lettre.strip() for lettre in bonne_reponse.replace(';', ',').split(',') if lettre.strip()}
     if not bonnes or bonnes - set(textes):
         raise ValueError(f"bonne_reponse « {bonne_reponse} » ne correspond pas aux choix remplis")

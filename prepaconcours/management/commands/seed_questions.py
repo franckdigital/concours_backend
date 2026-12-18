@@ -6,15 +6,19 @@ et les questions d'examen (composition nationale).
     python manage.py seed_questions --type quiz
     python manage.py seed_questions --type evaluation
     python manage.py seed_questions --type examen
+    python manage.py seed_questions --dossier seeds/questions            # les lots de generer_questions
+    python manage.py seed_questions --dossier seeds/questions --type quiz
 
 Peut être relancé : ce qui existe déjà n'est pas recréé.
 """
+from contextlib import nullcontext
 from pathlib import Path
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
+from prepaconcours.generateur.production import DOSSIERS
 from prepaconcours.import_questions import importer_questions, importer_questions_examen
 from prepaconcours.models import Categorie, Domaine, Lecon, Matiere, Question, QuestionExamen, SousCategorie
 
@@ -31,18 +35,31 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--type', choices=list(FICHIERS), help='Seulement les quiz, les évaluations ou l\'examen')
 
+        parser.add_argument('--dossier', help='Importe tous les classeurs des sous-dossiers quiz, evaluations et examens')
+
+    def _fichiers(self, type_source, dossier):
+        if not dossier:
+            chemin = Path(settings.BASE_DIR) / 'seeds' / FICHIERS[type_source]
+            if not chemin.exists():
+                raise CommandError(f'Fichier introuvable : {chemin}')
+            return [chemin]
+        return sorted(f for f in (Path(dossier) / DOSSIERS[type_source]).glob('*.xlsx') if not f.name.startswith('~$'))
+
     def handle(self, *args, **options):
-        with transaction.atomic():
-            for type_source in [options['type']] if options['type'] else FICHIERS:
-                chemin = Path(settings.BASE_DIR) / 'seeds' / FICHIERS[type_source]
-                if not chemin.exists():
-                    raise CommandError(f'Fichier introuvable : {chemin}')
-                rapport = (importer_questions_examen(chemin) if type_source == 'examen'
-                           else importer_questions(chemin, type_source, creer_matieres=True))
-                if rapport['erreurs']:
-                    raise CommandError('Rien n\'a été enregistré.\n' + '\n'.join(rapport['erreurs']))
+        fichiers = [(type_source, chemin) for type_source in ([options['type']] if options['type'] else FICHIERS)
+                    for chemin in self._fichiers(type_source, options['dossier'])]
+        if not fichiers:
+            raise CommandError(f"Aucun classeur trouvé dans {options['dossier']}")
+        # Les lots sont volumineux : chacun est enregistré à part, et la commande peut être relancée
+        with transaction.atomic() if not options['dossier'] else nullcontext():
+            for type_source, chemin in fichiers:
+                with transaction.atomic():
+                    rapport = (importer_questions_examen(chemin) if type_source == 'examen'
+                               else importer_questions(chemin, type_source, creer_matieres=True))
+                    if rapport['erreurs']:
+                        raise CommandError(f'{chemin.name} : rien n\'a été enregistré.\n' + '\n'.join(rapport['erreurs']))
                 self.stdout.write(
-                    f"{type_source} : {rapport['questions_importees']} questions créées, "
+                    f"{chemin.name if options['dossier'] else type_source} : {rapport['questions_importees']} questions créées, "
                     f"{rapport['questions_existantes']} déjà présentes")
 
         self.stdout.write(self.style.SUCCESS(

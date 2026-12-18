@@ -403,7 +403,8 @@ class Question(models.Model):
     explication = models.TextField(null=True, blank=True)
     reponse_attendue = models.TextField(null=True, blank=True, help_text="Pour les questions texte : réponse attendue, mot-clé ou regex")
     correction_mode = models.CharField(max_length=10, choices=CORRECTION_MODE_CHOICES, default='exacte', null=True, blank=True, help_text="Mode de correction automatique pour les questions texte")
-    date_ajout = models.DateTimeField(default=timezone.now)
+    date_ajout = models.DateTimeField(default=timezone.now, db_index=True, help_text="Date de mise en ligne")
+    date_generation = models.DateField(null=True, blank=True, help_text="Date de génération du fichier importé")
     temps_limite = models.PositiveIntegerField(
         null=True, 
         blank=True, 
@@ -490,6 +491,7 @@ class QuestionExamen(models.Model):
     
     # Métadonnées
     date_creation = models.DateTimeField(default=timezone.now)
+    date_generation = models.DateField(null=True, blank=True, help_text="Date de génération du fichier importé")
     date_modification = models.DateTimeField(auto_now=True)
     
     def clean(self):
@@ -522,12 +524,15 @@ class QuestionExamen(models.Model):
             if not self.reponse_attendue:
                 raise ValidationError("La réponse attendue est obligatoire pour les questions texte")
     
+    @staticmethod
+    def debut_du_code(matiere_combinee):
+        prefixe = {'culture_aptitude': 'CA', 'logique_combinee': 'LC', 'anglais': 'AN'}.get(matiere_combinee, 'XX')
+        return f'ENA{timezone.now().year}-{prefixe}-'
+
     def save(self, *args, **kwargs):
         # Générer automatiquement le code_question si pas défini
         if not self.code_question:
-            combinee = self.matiere.matiere_examen_national if self.matiere else self.matiere_combinee
-            prefixe = {'culture_aptitude': 'CA', 'logique_combinee': 'LC', 'anglais': 'AN'}.get(combinee, 'XX')
-            debut = f'ENA{timezone.now().year}-{prefixe}-'
+            debut = self.debut_du_code(self.matiere.matiere_examen_national if self.matiere else self.matiere_combinee)
             # Le numéro peut être déjà pris si des questions ont été supprimées
             numero = QuestionExamen.objects.filter(code_question__startswith=debut).count() + 1
             while QuestionExamen.objects.filter(code_question=f'{debut}{numero:03d}').exists():

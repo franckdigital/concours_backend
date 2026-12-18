@@ -426,6 +426,27 @@ class QuestionCreateUpdateSerializer(serializers.ModelSerializer):
         
         return instance
 
+class QuestionListeSerializer(serializers.ModelSerializer):
+    """Ligne des tableaux de l'administration : sans les comptages de MatiereSerializer et LeconSerializer"""
+    matiere = serializers.SerializerMethodField()
+    lecon = serializers.SerializerMethodField()
+    choix = serializers.SerializerMethodField()  # repris par le formulaire de modification
+
+    class Meta:
+        model = Question
+        fields = '__all__'
+
+    def get_choix(self, obj):
+        return [{'id': c.id, 'texte': c.texte, 'est_correct': c.est_correct} for c in sorted(obj.choix.all(), key=lambda c: c.id)]
+
+    def get_matiere(self, obj):
+        return {'id': obj.matiere.id, 'nom': obj.matiere.nom, 'choix_concours': obj.matiere.choix_concours, 'tour_ena': obj.matiere.tour_ena}
+
+    def get_lecon(self, obj):
+        lecon = obj.lecon
+        return lecon and {'id': lecon.id, 'nom': lecon.nom, 'matiere': lecon.matiere_id, 'type_lecon': lecon.type_lecon, 'domaine': lecon.domaine_id, 'full_path': lecon.get_full_path()}
+
+
 class ChoixSerializer(serializers.ModelSerializer):
     class Meta:
         model = Choix

@@ -1,15 +1,19 @@
+from datetime import date, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pandas as pd
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from .correction import bonne_reponse_ena, choix_ordonnes
-from .models import ConfigurationComposition, Cycle, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, Utilisateur
+from .generateur.base import cle
+from .models import Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
 
@@ -290,3 +294,230 @@ class QuestionsExamenTest(TestCase):
             self.assertEqual(modele.objects.count(), len(ids) - 2)
             self.client.post(url, {'ids': ids}, format='json')
             self.assertEqual(modele.objects.count(), 0)
+
+
+class TirageTest(TestCase):
+    """Questions nouvelles d'abord, 50 par tentative, 200 par jour, par matière et par type"""
+
+    def setUp(self):
+        self.candidat = Utilisateur.objects.create_user('c@test.ci', 'x', nom_complet='Candidat')
+        self.client = APIClient()
+        self.client.force_authenticate(self.candidat)
+        self.matiere = Matiere.objects.create(nom='Anglais', choix_concours='ENA', tour_ena='premier_tour')
+        self.lecon = self.creer_lecon('Verbes 1', 30, 1)
+
+    def creer_lecon(self, nom, nombre, ordre, type_source='quiz', matiere=None):
+        matiere = matiere or self.matiere
+        lecon = Lecon.objects.create(nom=nom, matiere=matiere, type_lecon=type_source, ordre=ordre)
+        Question.objects.bulk_create([Question(
+            texte=f'{nom} {i}', type_question='texte_court', reponse_attendue='oui', type_source=type_source,
+            matiere=matiere, lecon=lecon) for i in range(nombre)])
+        return lecon
+
+    def demarrer(self, nombre, lecon='defaut', **autres):
+        lecon = self.lecon if lecon == 'defaut' else lecon
+        return self.client.post('/api/sessions_quiz/', {
+            'matiere': self.matiere.id, 'lecon': lecon and lecon.id, 'nb_questions': nombre, 'choix_concours': 'ENA', **autres}, format='json')
+
+    def repondre(self, session, juste=lambda numero: True):
+        """Répond à tout et renvoie les identifiants des questions"""
+        ids = [q['id'] for q in self.client.get(f'/api/sessions_quiz/{session}/questions/').data]
+        for numero, question in enumerate(ids):
+            reponse = self.client.post(f'/api/sessions_quiz/{session}/submit_answer/', {
+                'question_id': question, 'reponse_texte': 'oui' if juste(numero) else 'non'}, format='json')
+            self.assertEqual(reponse.status_code, 200, reponse.data)
+        self.client.post(f'/api/sessions_quiz/{session}/finish/')
+        return ids
+
+    def test_nouvelles_puis_ratees(self):
+        premieres = self.repondre(self.demarrer(20).data['id'], juste=lambda n: n >= 5)
+        ratees = set(premieres[:5])
+        session = self.demarrer(15).data
+        suivantes = [q['id'] for q in self.client.get(f"/api/sessions_quiz/{session['id']}/questions/").data]
+        self.assertEqual(len(set(suivantes)), 15)
+        self.assertEqual(set(suivantes) & set(premieres), ratees)  # 10 nouvelles + les 5 ratées
+        # L'ordre ne change pas quand on rouvre le quiz
+        self.assertEqual(suivantes, [q['id'] for q in self.client.get(f"/api/sessions_quiz/{session['id']}/questions/").data])
+
+    def test_nombre_ramene_au_possible(self):
+        self.assertEqual(self.demarrer(100).data['nb_questions'], 30)
+        grande = self.creer_lecon('Verbes 2', 80, 2)
+        self.assertEqual(self.demarrer(80, grande).data['nb_questions'], 50)
+        self.assertEqual(self.demarrer(50, None).data['nb_questions'], 50)  # mélange de la matière
+        self.assertEqual(self.demarrer(10, self.creer_lecon('Vide', 0, 3)).status_code, 400)
+
+    def test_proposition_apres_un_quiz(self):
+        self.creer_lecon('Verbes 2', 25, 2)
+        self.creer_lecon('Verbes 3', 25, 3)
+        session = self.demarrer(30).data['id']
+        self.repondre(session)
+        suite = self.client.get(f'/api/sessions_quiz/{session}/suite/').data
+        self.assertEqual((suite['proposition']['mode'], suite['proposition']['lecon_nom'], suite['proposition']['nb_questions']), ('lecon', 'Verbes 2', 25))
+        self.assertEqual((suite['meme_lecon']['nouvelles'], suite['restantes_aujourdhui']), (0, 170))
+
+        for lecon in Lecon.objects.exclude(id=self.lecon.id):
+            session = self.demarrer(50, lecon).data['id']
+            self.repondre(session)
+        suite = self.client.get(f'/api/sessions_quiz/{session}/suite/').data
+        self.assertEqual((suite['proposition']['mode'], suite['proposition']['nouvelles'], suite['proposition']['nb_questions']), ('mixte', 0, 50))
+        self.assertEqual(self.demarrer(50, None).data['nb_questions'], 50)  # tout est connu : les anciennes reviennent
+
+    def test_repasser_le_meme_quiz(self):
+        session = self.demarrer(10).data['id']
+        ids = {q['id'] for q in self.client.get(f'/api/sessions_quiz/{session}/questions/').data}
+        nouvelle = self.client.post(f'/api/sessions_quiz/{session}/reinit/').data
+        self.assertEqual({q['id'] for q in self.client.get(f"/api/sessions_quiz/{nouvelle['id']}/questions/").data}, ids)
+        self.assertEqual(self.client.get(f'/api/sessions_quiz/{session}/').data['statut'], 'reinitialisee')
+
+    def test_limite_quotidienne(self):
+        grande = self.creer_lecon('Verbes 2', 200, 2)
+        sessions = [self.demarrer(50, grande).data['id'] for _ in range(5)]
+        for session in sessions[:4]:
+            self.repondre(session)
+        # Le cinquième quiz était déjà ouvert : ses questions sont refusées
+        question = self.client.get(f'/api/sessions_quiz/{sessions[4]}/questions/').data[0]['id']
+        refus = self.client.post(f'/api/sessions_quiz/{sessions[4]}/submit_answer/', {'question_id': question, 'reponse_texte': 'oui'}, format='json')
+        for reponse in (refus, self.demarrer(10), self.client.post(f'/api/sessions_quiz/{sessions[0]}/reinit/')):
+            self.assertEqual((reponse.status_code, reponse.data['code']), (429, 'limite_atteinte'))
+            self.assertIn('200 questions de quiz', reponse.data['detail'])
+        self.assertTrue(self.client.get(f'/api/sessions_quiz/{sessions[0]}/suite/').data['limite_atteinte'])
+        self.assertEqual(self.client.get('/api/sessions_quiz/limites/').data['matieres'][0]['restantes'], 0)
+
+        # Les évaluations, une autre matière et le lendemain ont leur propre compteur
+        self.creer_lecon('Éval', 20, 1, 'evaluation')
+        evaluation = self.client.post('/api/evaluation/matiere/create/', {'matiere_id': self.matiere.id, 'nb_questions': 50}, format='json')
+        self.assertEqual((evaluation.status_code, evaluation.data['data']['nb_questions']), (200, 20))
+        autre = Matiere.objects.create(nom='Culture Générale', choix_concours='ENA', tour_ena='premier_tour')
+        self.assertEqual(self.demarrer(5, self.creer_lecon('Histoire', 5, 1, matiere=autre), matiere=autre.id).status_code, 201)
+        SessionQuiz.objects.update(date_debut=timezone.now() - timedelta(days=1))
+        self.assertEqual(self.demarrer(10).status_code, 201)
+
+    def test_limite_partielle(self):
+        grande = self.creer_lecon('Verbes 2', 200, 2)
+        for nombre in (50, 50, 50, 40):
+            self.repondre(self.demarrer(nombre, grande).data['id'])
+        self.assertEqual(self.demarrer(50, grande).data['nb_questions'], 10)
+
+    def test_evaluation(self):
+        self.creer_lecon('Éval', 60, 1, 'evaluation')
+        url = '/api/evaluation/matiere/create/'
+        creation = {'matiere_id': self.matiere.id, 'nb_questions': 50}
+        premiere = self.client.post(url, creation, format='json').data['data']['id']
+        deja = set(self.repondre(premiere, juste=lambda n: n >= 10))
+        suite = self.client.get(f'/api/sessions_quiz/{premiere}/suite/').data
+        self.assertEqual((suite['type_source'], suite['proposition']['nouvelles'], suite['proposition']['nb_questions']), ('evaluation', 10, 50))
+        self.assertEqual(self.client.get(f'/api/evaluation/matiere/{self.matiere.id}/questions/count/').data['data']['restantes_aujourdhui'], 150)
+        seconde = self.client.post(url, creation, format='json').data['data']['id']
+        self.assertEqual(len(set(self.repondre(seconde)) - deja), 10)
+        for _ in range(2):
+            self.repondre(self.client.post(url, creation, format='json').data['data']['id'])
+        refus = self.client.post(url, creation, format='json')
+        self.assertEqual((refus.status_code, refus.data['code'], refus.data['success']), (429, 'limite_atteinte', False))
+
+    def test_composition_sans_reprise(self):
+        ConfigurationComposition.objects.update_or_create(
+            matiere_combinee='anglais', defaults={'nombre_questions': 20, 'nom_affichage': 'Anglais'})
+        for i in range(50):
+            QuestionExamen.objects.create(texte=f'Q{i}', matiere_combinee='anglais', type_question='vrai_faux', bonne_reponse='VRAI')
+        tirages = []
+        for _ in range(3):
+            self.client.post('/api/sessions_composition/', {'matiere_combinee': 'anglais'}, format='json')
+            tirages.append(set(SessionComposition.objects.latest('id').questions_ids))
+        self.assertFalse(tirages[0] & tirages[1])
+        self.assertEqual([len(t) for t in tirages], [20] * 3)
+        self.assertEqual(len(tirages[2] - tirages[0] - tirages[1]), 10)
+
+
+class GenerationTest(TestCase):
+    """Commande generer_questions, import des classeurs produits et suivi dans l'administration"""
+
+    def setUp(self):
+        self.client = APIClient()
+        self.client.force_authenticate(Utilisateur.objects.create_superuser('admin@test.ci', 'x', nom_complet='Admin'))
+
+    def generer(self, dossier, date):
+        call_command('generer_questions', dossier=f'{dossier}/questions', lecons=f'{dossier}/lecons', jours=1, par_jour=100,
+                     examen=40, date=date, stdout=StringIO())
+
+    def test_generation_import_et_suivi(self):
+        with TemporaryDirectory() as dossier:
+            self.generer(dossier, '2026-12-18')
+            with self.assertRaises(CommandError):
+                self.generer(dossier, '2026-12-18')
+            self.generer(dossier, '2026-12-25')
+            for _ in range(2):
+                call_command('seed_questions', dossier=f'{dossier}/questions', stdout=StringIO())
+                self.assertEqual((Question.objects.count(), QuestionExamen.objects.count()), (2000, 240))
+            plan = pd.read_excel(f'{dossier}/lecons/plan_lecons_2026-12-18.xlsx')
+        self.assertEqual((len(plan), plan['nombre_questions'].sum()), (20, 1000))
+
+        textes = [cle(t) for modele in (Question, QuestionExamen) for t in modele.objects.values_list('texte', flat=True)]
+        self.assertEqual(len(set(textes)), len(textes))
+        for question in Question.objects.prefetch_related('choix'):
+            choix = choix_ordonnes(question)
+            self.assertTrue(bonne_reponse_ena(question, choix), question.texte)
+            self.assertEqual(len({cle(c.texte) for c in choix}), len(choix))
+        self.assertEqual(set(Question.objects.values_list('date_generation', flat=True)), {date(2026, 12, 18), date(2026, 12, 25)})
+
+        dix_jours = timezone.now() - timedelta(days=10)
+        Question.objects.filter(date_generation=date(2026, 12, 18)).update(date_ajout=dix_jours)
+        suivi = self.client.get('/api/questions/suivi/?type_source=quiz').data
+        self.assertEqual((suivi['total'], suivi['total_cette_semaine'], suivi['en_retard']), (1000, 500, False))
+        self.assertEqual(suivi['ajout_precedent'], dix_jours)
+        self.assertEqual(suivi['prochain_ajout'], timezone.localdate() + timedelta(days=7))
+        self.assertEqual({(m['total'], m['cette_semaine']) for m in suivi['matieres']}, {(200, 100)})
+        self.assertEqual(sum(s['total'] for s in suivi['semaines']), 1000)
+        Question.objects.update(date_ajout=dix_jours)
+        self.assertTrue(self.client.get('/api/questions/suivi/').data['en_retard'])
+        self.assertEqual({m['total'] for m in self.client.get('/api/questions-examen/suivi/').data['matieres']}, {80})
+
+        self.verifier_liste_et_suppression()
+
+    def verifier_liste_et_suppression(self):
+        url = '/api/questions/?type_source=quiz'
+        with self.assertNumQueries(3):
+            page = self.client.get(f'{url}&page=2&taille=50').data
+        self.assertEqual((page['count'], page['total'], len(page['results'])), (1000, 1000, 50))
+        self.assertTrue(page['results'][0]['lecon']['full_path'])
+        trouvees = self.client.get(f'{url}&page=1&recherche=Anglais').data
+        self.assertEqual(trouvees['total'], 1000)
+        self.assertGreaterEqual(trouvees['count'], 200)
+
+        examen = self.client.get('/api/questions-examen/?page=1&matiere_combinee=anglais').data
+        self.assertEqual((examen['count'], len(examen['results'])), (80, 10))
+
+        supprimer = '/api/questions/supprimer/?type_source=quiz&recherche=Anglais'
+        self.assertEqual(self.client.post(supprimer, {'tout': True, 'attendu': 5}, format='json').status_code, 409)
+        self.assertEqual(Question.objects.count(), 2000)
+        reponse = self.client.post(supprimer, {'tout': True, 'attendu': trouvees['count']}, format='json')
+        self.assertEqual(reponse.data, {'supprimes': trouvees['count']})
+        self.assertEqual(Question.objects.filter(type_source='evaluation').count(), 1000)
+
+        candidat = APIClient()
+        candidat.force_authenticate(Utilisateur.objects.create_user('x@test.ci', 'x', nom_complet='X'))
+        for adresse in ('questions/suivi/', 'questions-examen/suivi/', 'questions-examen/?page=1'):
+            self.assertEqual(candidat.get(f'/api/{adresse}').status_code, 403)
+        self.assertEqual(candidat.post(supprimer, {'tout': True, 'attendu': 0}, format='json').status_code, 403)
+
+
+class SuppressionHierarchieTest(TestCase):
+    """Bouton « Supprimer tout » de la page Hiérarchie"""
+
+    def test_supprimer_les_categories(self):
+        matiere = Matiere.objects.create(nom='Culture Générale', choix_concours='ENA', tour_ena='premier_tour')
+        categories = [Categorie.objects.create(nom=nom, matiere=matiere) for nom in ('Afrique', 'Amérique')]
+        sous_categorie = SousCategorie.objects.create(nom="Côte d'Ivoire", categorie=categories[0])
+        domaine = Domaine.objects.create(nom='Sport', sous_categorie=sous_categorie)
+        rangee = Lecon.objects.create(nom='Basket', matiere=matiere, domaine=domaine)
+        Question.objects.create(texte='Q', matiere=matiere, lecon=rangee)
+        libre = Lecon.objects.create(nom='Capitales', matiere=matiere)
+        corps = {'ids': [c.id for c in categories]}
+
+        client = APIClient()
+        client.force_authenticate(Utilisateur.objects.create_user('candidat@test.ci', 'x', nom_complet='Candidat'))
+        self.assertEqual(client.post('/api/categories/supprimer/', corps, format='json').status_code, 403)
+        client.force_authenticate(Utilisateur.objects.create_superuser('admin@test.ci', 'x', nom_complet='Admin'))
+        self.assertEqual(client.post('/api/categories/supprimer/', corps, format='json').data, {'supprimes': 2})
+        self.assertEqual((Categorie.objects.count(), Domaine.objects.count(), Question.objects.count()), (0, 0, 0))
+        self.assertEqual(list(Lecon.objects.all()), [libre])
+        self.assertTrue(Matiere.objects.filter(id=matiere.id).exists())
