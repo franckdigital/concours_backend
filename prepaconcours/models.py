@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 from django.db import models
 from django.contrib.auth.models import AbstractBaseUser, PermissionsMixin, BaseUserManager
 from django.utils import timezone
@@ -571,22 +573,9 @@ class QuestionExamen(models.Model):
         return choix
     
     def verifier_reponse(self, reponse_utilisateur):
-        """Vérifie si la réponse de l'utilisateur est correcte"""
-        if self.type_question in ['choix_unique', 'choix_multiple', 'vrai_faux']:
-            return self.bonne_reponse == reponse_utilisateur
-        
-        elif self.type_question in ['texte_court', 'texte_long']:
-            if self.correction_mode == 'exacte':
-                return self.reponse_attendue.strip().lower() == reponse_utilisateur.strip().lower()
-            elif self.correction_mode == 'mot_cle':
-                mots_cles = [mot.strip().lower() for mot in self.reponse_attendue.split(',')]
-                reponse_lower = reponse_utilisateur.lower()
-                return any(mot in reponse_lower for mot in mots_cles)
-            elif self.correction_mode == 'regex':
-                import re
-                return bool(re.search(self.reponse_attendue, reponse_utilisateur, re.IGNORECASE))
-        
-        return False
+        """Vérifie si la réponse est correcte"""
+        from .correction import reponse_juste
+        return reponse_juste(self, reponse_utilisateur, 'mot_cle')
     
     def incrementer_utilisation(self):
         """Incrémente le compteur d'utilisation"""
@@ -990,16 +979,32 @@ class SessionComposition(models.Model):
     score_final = models.FloatField(null=True, blank=True)
     nombre_bonnes_reponses = models.IntegerField(default=0)
     nombre_total_questions = models.IntegerField(default=0)
-    
+    questions_ids = models.JSONField(default=list, blank=True, editable=False,
+                                     help_text="Questions tirées au sort pour cette session, dans l'ordre")
+
+    # Marge laissée après la fin du temps pour que les dernières réponses arrivent
+    MARGE_RESEAU = timedelta(minutes=3)
+
     class Meta:
         ordering = ['-date_creation']
     
     def __str__(self):
         return f"{self.utilisateur.nom_complet} - {self.get_matiere_combinee_display()} ({self.date_creation.strftime('%d/%m/%Y')})"
     
+    def temps_ecoule(self):
+        """Vrai quand le candidat ne peut plus répondre. Le temps court dès l'envoi des questions."""
+        if not self.date_debut:
+            return False
+        minutes = self.duree_prevue
+        if self.type_session == 'entrainement':
+            # Un minuteur par question : 5 minutes en logique, 1 minute ailleurs
+            par_question = 5 if self.matiere_combinee == 'logique_combinee' else 1
+            minutes = max(minutes, par_question * len(self.questions_ids))
+        return timezone.now() > self.date_debut + timedelta(minutes=minutes) + self.MARGE_RESEAU
+
     def calculer_score(self):
         """Calcule le score selon le barème ENA : +0.5 bonne, -0.25 mauvaise, 0 pas de réponse"""
-        reponses = self.reponses_composition.all()
+        reponses = list(self.reponses_composition.all())
         score = 0
         bonnes_reponses = 0
         
@@ -1007,12 +1012,13 @@ class SessionComposition(models.Model):
             if reponse.est_correcte:
                 score += 0.5
                 bonnes_reponses += 1
-            elif reponse.reponse_donnee:  # Mauvaise réponse (pas vide)
+            elif reponse.reponse_donnee.strip():  # Mauvaise réponse (pas vide)
                 score -= 0.25
         
         self.score_final = max(0, score)  # Score minimum de 0
         self.nombre_bonnes_reponses = bonnes_reponses
-        self.nombre_total_questions = reponses.count()
+        # Les questions restées sans réponse comptent dans le total
+        self.nombre_total_questions = len(self.questions_ids) or len(reponses)
         self.save()
         
         return self.score_final
@@ -1581,7 +1587,9 @@ class SessionQuizFP(models.Model):
     nombre_bonnes_reponses = models.PositiveIntegerField(default=0)
     nombre_total_questions = models.PositiveIntegerField(default=0)
     temps_total_secondes = models.PositiveIntegerField(default=0)
-    
+    questions_ids = models.JSONField(default=list, blank=True, editable=False,
+                                     help_text="Questions tirées au sort pour cette session, dans l'ordre")
+
     class Meta:
         ordering = ['-date_debut']
         verbose_name = "Session Quiz FP"

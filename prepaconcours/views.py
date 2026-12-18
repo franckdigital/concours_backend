@@ -1,9 +1,12 @@
 from rest_framework import viewsets, permissions, status, serializers
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from django.db import models
+from django.db import models, transaction
+from django.shortcuts import get_object_or_404
 from rest_framework import status
 import logging
+
+from . import correction
 
 from rest_framework import viewsets
 
@@ -35,7 +38,7 @@ from .models import (
 )
 from .serializers import (
     CycleSerializer, MatiereSerializer, UtilisateurSerializer,
-    QuestionSerializer, QuestionCreateUpdateSerializer, QuestionDetailSerializer, ChoixSerializer,
+    QuestionSerializer, QuestionCreateUpdateSerializer, QuestionDetailSerializer, QuestionPassageSerializer, ChoixSerializer,
     TentativeSerializer, ReponseTentativeSerializer, CertificatSerializer, ImportExcelSerializer, SessionQuizSerializer,
     LeconSerializer, ContenuPedagogiqueSerializer, SessionZoomLiveSerializer,
     EvaluationSerializer, ExamenNationalSerializer, ClassementExamenSerializer,
@@ -374,8 +377,10 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         logger.debug(f"SessionQuiz found: {session.id} (utilisateur: {getattr(session, 'utilisateur', None)})")
         # Prefetch 'choix' for all questions in the session
         questions = session.questions.all().prefetch_related('choix')
-        data = QuestionDetailSerializer(questions, many=True).data
-        return Response(data)
+        # Les réponses ne partent qu'une fois le quiz terminé (l'administration les voit toujours)
+        visible = session.statut == 'terminee' or request.user.is_staff
+        serializer = QuestionDetailSerializer if visible else QuestionPassageSerializer
+        return Response(serializer(questions, many=True).data)
 
     @action(detail=True, methods=['post'])
     def submit(self, request, pk=None):
@@ -384,6 +389,9 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
             session = self.get_object()
             if session.statut != 'en_cours':
                 return Response({'detail': 'Session déjà terminée ou réinitialisée.'}, status=400)
+            if ReponseTentative.objects.filter(tentative__session=session).exists():
+                # Sinon il suffirait de tout renvoyer après avoir vu les corrections
+                return Response({'detail': 'Des réponses sont déjà enregistrées pour ce quiz.'}, status=409)
             reponses = request.data.get('reponses', {})
             corrections = []
             score_total = 0
@@ -443,164 +451,79 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def submit_answer(self, request, pk=None):
         """
-        Soumet une réponse individuelle pour une question dans une session de quiz ENA.
-        Format attendu: 
-        - Choix multiple: {"question_id": 1019, "reponse_choisie": "C", "temps_reponse": 14}
-        - Texte libre: {"question_id": 1019, "reponse_texte": "facile", "temps_reponse": 14}
+        Enregistre la réponse à une question et renvoie sa correction.
+        - Choix : {"question_id": 1019, "reponse_choisie": "C", "temps_reponse": 14} (« A,C » si plusieurs)
+        - Texte : {"question_id": 1019, "reponse_texte": "facile", "temps_reponse": 14}
+        La correction étant montrée tout de suite, seule la première réponse compte :
+        un nouvel envoi renvoie la correction déjà enregistrée.
         """
-        import traceback
-        print(f'[SUBMIT_ANSWER] ========== REQUÊTE REÇUE ==========')
-        print(f'[SUBMIT_ANSWER] Session PK: {pk}')
-        print(f'[SUBMIT_ANSWER] Data: {request.data}')
-        print(f'[SUBMIT_ANSWER] User: {request.user}')
-        try:
-            session = self.get_object()
-            # 🚀 CORRECTION: Permettre la soumission même si session terminée (évite erreur 400 en fin de quiz)
-            # Cela évite les conditions de course quand la dernière réponse est soumise
-            session_terminee = session.statut != 'en_cours'
-            if session_terminee:
-                print(f'[SUBMIT_ANSWER] ⚠️ Session {session.id} déjà terminée (statut={session.statut}), mais on accepte la réponse')
-            
-            question_id = request.data.get('question_id')
-            reponse_choisie = request.data.get('reponse_choisie')  # Lettre A, B, C, D pour choix
-            reponse_texte = request.data.get('reponse_texte')      # Texte libre pour questions texte
-            temps_reponse = request.data.get('temps_reponse', 0)
-            
-            if not question_id:
-                return Response({'detail': 'question_id est requis.'}, status=400)
-            
-            # Vérifier que la question fait partie de cette session
-            try:
-                question = session.questions.get(id=question_id)
-            except Question.DoesNotExist:
+        question_id = str(request.data.get('question_id') or '')
+
+        with transaction.atomic():
+            session = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            question = session.questions.filter(id=question_id).first() if question_id.isdigit() else None
+            if not question:
                 return Response({'detail': 'Question invalide pour cette session.'}, status=400)
-            
-            # Gérer selon le type de question
-            if question.type_question in ['texte_court', 'texte_long']:
-                # Questions à réponse textuelle libre
-                if not reponse_texte:
-                    return Response({'detail': 'reponse_texte est requis pour les questions texte.'}, status=400)
-                
-                # Évaluer la réponse textuelle avec support des réponses multiples
-                est_correct = False
-                if question.reponse_attendue:
-                    # Support des réponses multiples séparées par des virgules
-                    reponses_acceptees = [r.strip().lower() for r in question.reponse_attendue.split(',')]
-                    reponse_utilisateur = reponse_texte.strip().lower()
-                    
-                    if question.correction_mode == 'exacte':
-                        # Vérifier si la réponse utilisateur correspond à l'une des réponses acceptées
-                        est_correct = reponse_utilisateur in reponses_acceptees
-                    elif question.correction_mode == 'mot_cle':
-                        # Vérifier si l'un des mots-clés est présent dans la réponse
-                        est_correct = any(mot_cle in reponse_utilisateur for mot_cle in reponses_acceptees)
-                    elif question.correction_mode == 'regex':
-                        import re
-                        # Tester chaque pattern regex
-                        est_correct = any(bool(re.search(pattern, reponse_texte, re.IGNORECASE)) for pattern in reponses_acceptees)
-                
-                choix_selectionnes = []
-                premier_choix = None
-                
-            else:
-                # Questions à choix multiples (A, B, C, D)
-                # 🚀 CORRECTION: Accepter les réponses vides (temps écoulé, pas de sélection)
-                if not reponse_choisie or reponse_choisie.strip() == '':
-                    print(f'[SUBMIT_ANSWER] ⚠️ Aucune réponse choisie pour question {question_id}, marquée incorrecte')
-                    est_correct = False
-                    choix_selectionnes = []
-                    premier_choix = None
+
+            choix = correction.choix_ordonnes(question)
+            reponse = ReponseTentative.objects.filter(tentative__session=session, question=question).first()
+
+            if not reponse:
+                if session.statut != 'en_cours':
+                    return Response({'detail': 'Ce quiz est terminé.', 'code': 'terminee'}, status=409)
+
+                donnee = str(request.data.get('reponse_choisie') or '')
+                texte = None
+                choisi = None
+                if question.type_question in correction.TYPES_TEXTE:
+                    texte = str(request.data.get('reponse_texte') or '').strip()
+                    est_correct = correction.texte_juste_ena(question, texte)
+                elif not choix:
+                    # Vrai/faux enregistré sans ses deux choix
+                    texte = correction.vrai_faux(donnee)
+                    est_correct = texte != '' and texte == correction.bonne_reponse_ena(question, choix)
                 else:
-                    # Gérer les réponses simples (A, B, C, D) et multiples (A,B,C)
-                    reponses_lettres = [r.strip() for r in reponse_choisie.split(',')]
-                    
-                    # Valider que toutes les lettres sont valides (A-Z pour supporter plus de 4 choix)
-                    for lettre in reponses_lettres:
-                        if not lettre or len(lettre) != 1 or lettre not in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ':
-                            return Response({'detail': f'Réponse invalide: {lettre}. Doit être une lettre A-Z.'}, status=400)
-                    
-                    # Récupérer les choix de la question
-                    choix_list = list(question.choix.all().order_by('id'))
-                    print(f'[SUBMIT_ANSWER] Question {question.id}, Type: {question.type_question}')
-                    print(f'[SUBMIT_ANSWER] Choix: {[(i, c.texte[:20] if c.texte else "", c.est_correct) for i, c in enumerate(choix_list)]}')
-                    print(f'[SUBMIT_ANSWER] Réponse reçue: {reponses_lettres}')
-                    
-                    # Convertir les lettres en objets choix
-                    choix_selectionnes = []
-                    for lettre in reponses_lettres:
-                        choix_index = ord(lettre) - ord('A')  # A=0, B=1, C=2, D=3
-                        if choix_index >= len(choix_list):
-                            return Response({'detail': f'Choix {lettre} invalide pour cette question.'}, status=400)
-                        choix_selectionnes.append(choix_list[choix_index])
-                    
-                    # Déterminer si la réponse est correcte
+                    retenus = correction.lettres(donnee)
+                    if any(ord(lettre) - 65 >= len(choix) for lettre in retenus):
+                        return Response({'detail': f'Réponse invalide : {donnee}'}, status=400)
                     if question.type_question == 'choix_multiple':
-                        # 🚀 OPTIMISATION: Éviter choix_list.index() coûteux (O(n²) → O(n))
-                        # Créer directement les indices des bonnes réponses
-                        choix_corrects_indices = {i for i, c in enumerate(choix_list) if c.est_correct}
-                        reponses_indices = {ord(lettre) - ord('A') for lettre in reponses_lettres}
-                        est_correct = choix_corrects_indices == reponses_indices
-                        print(f'[SUBMIT_ANSWER] Multiple: corrects={choix_corrects_indices}, réponse={reponses_indices}, est_correct={est_correct}')
+                        texte = retenus
+                        est_correct = retenus != '' and retenus == correction.bonne_reponse_ena(question, choix)
                     else:
-                        # Pour les choix uniques, vérifier le premier choix sélectionné
-                        choix_selectionne = choix_selectionnes[0]
-                        est_correct = choix_selectionne.est_correct
-                        print(f'[SUBMIT_ANSWER] Unique: choix={choix_selectionne.texte[:20] if choix_selectionne.texte else ""}, est_correct={est_correct}')
-                    
-                    print(f'[SUBMIT_ANSWER] ====> RÉSULTAT: est_correct={est_correct}')
-                    premier_choix = choix_selectionnes[0] if choix_selectionnes else None
-            
-            # Trouver ou créer une Tentative pour cette SessionQuiz
-            from .models import Tentative, ReponseTentative
-            tentative, created = Tentative.objects.get_or_create(
-                utilisateur=session.utilisateur,
-                session=session,
-                defaults={
-                    'matiere': session.matiere,
-                    'cycle': session.cycle,
-                    'choix_concours': session.choix_concours,
-                    'terminee': False
-                }
-            )
-            
-            # Créer ou mettre à jour la réponse (pour éviter les doublons)
-            reponse, created = ReponseTentative.objects.get_or_create(
-                tentative=tentative,
-                question=question,
-                defaults={
-                    'choix': premier_choix,
-                    'texte_reponse': reponse_texte if question.type_question in ['texte_court', 'texte_long'] else None,
-                    'est_correct': est_correct,
-                    'temps_question_en_secondes': temps_reponse
-                }
-            )
-            
-            if not created:
-                # Mettre à jour si déjà existante
-                reponse.choix = premier_choix
-                reponse.texte_reponse = reponse_texte if question.type_question in ['texte_court', 'texte_long'] else None
-                reponse.est_correct = est_correct
-                reponse.temps_question_en_secondes = temps_reponse
-                reponse.save()
-            
-            # Préparer la réponse selon le type de question
-            response_data = {
-                'success': True,
-                'est_correct': est_correct,
-                'explication': question.explication,
-            }
-            
-            # Ajouter choix_correct seulement pour les questions à choix
-            if question.type_question in ['choix_unique', 'choix_multiple', 'vrai_faux']:
-                choix_list = list(question.choix.all().order_by('id'))
-                response_data['choix_correct'] = next((i for i, c in enumerate(choix_list) if c.est_correct), None)
-            
-            return Response(response_data)
-            
-        except Exception as e:
-            print(f'[SUBMIT_ANSWER ERROR] {e}')
-            print(traceback.format_exc())
-            return Response({'detail': 'Erreur interne', 'traceback': traceback.format_exc()}, status=500)
+                        est_correct = len(retenus) == 1 and choix[ord(retenus) - 65].est_correct
+                    if retenus:
+                        choisi = choix[ord(retenus[0]) - 65]
+
+                reponse = ReponseTentative.objects.create(
+                    tentative=self._tentative(session),
+                    question=question,
+                    choix=choisi,
+                    texte_reponse=texte,
+                    est_correct=est_correct,
+                    temps_question_en_secondes=correction.secondes(request.data.get('temps_reponse')),
+                )
+
+        retour = {
+            'success': True,
+            'est_correct': bool(reponse.est_correct),
+            'bonne_reponse': correction.bonne_reponse_ena(question, choix),
+            'explication': question.explication,
+        }
+        if question.type_question in correction.TYPES_CHOIX:
+            retour['choix_correct'] = next((i for i, c in enumerate(choix) if c.est_correct), None)
+        return Response(retour)
+
+    def _tentative(self, session):
+        """Tentative de cette session, créée au besoin"""
+        tentative = Tentative.objects.filter(session=session, utilisateur=session.utilisateur).first()
+        return tentative or Tentative.objects.create(
+            utilisateur=session.utilisateur,
+            session=session,
+            matiere=session.matiere,
+            cycle=session.cycle,
+            choix_concours=session.choix_concours,
+            terminee=False,
+        )
 
     @action(detail=True, methods=['post'])
     def reinit(self, request, pk=None):
@@ -626,163 +549,38 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     
     @action(detail=True, methods=['post'], url_path='finish')
     def finish_quiz(self, request, pk=None):
-        """
-        Termine un quiz : marque la tentative comme terminée, calcule le score final
-        et met à jour le statut de la session.
-        """
-        session = self.get_object()
-        
-        try:
-            # Récupérer la tentative associée à cette session
-            from .models import Tentative, ReponseTentative
-            tentative = Tentative.objects.filter(session=session, utilisateur=request.user).first()
-            
-            if not tentative:
-                return Response(
-                    {'detail': 'Aucune tentative trouvée pour cette session.'}, 
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            if tentative.terminee:
-                return Response(
-                    {'detail': 'Cette tentative est déjà terminée.'}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Calculer le score final
-            reponses = ReponseTentative.objects.filter(tentative=tentative)
-            total_questions = reponses.count()
-            bonnes_reponses = reponses.filter(est_correct=True).count()
-            
-            if total_questions > 0:
-                score_final = (bonnes_reponses / total_questions) * 100
-            else:
-                score_final = 0
-            
-            # Calculer le temps total (somme des temps par question)
-            temps_total = sum(
-                reponse.temps_question_en_secondes or 0 
-                for reponse in reponses
-            )
-            
-            # Marquer la tentative comme terminée
-            tentative.terminee = True
-            tentative.score = score_final
-            tentative.temps_total_en_secondes = temps_total
-            tentative.save()
-            
-            # Mettre à jour la session
-            session.statut = 'terminee'
-            session.score = score_final
-            session.date_fin = timezone.now()
-            session.save()
-            
-            return Response({
-                'success': True,
-                'score_final': score_final,
-                'bonnes_reponses': bonnes_reponses,
-                'total_questions': total_questions,
-                'temps_total': temps_total,
-                'message': 'Quiz terminé avec succès !'
-            })
-            
-        except Exception as e:
-            logger.error(f'Erreur lors de la finalisation du quiz: {e}')
-            return Response(
-                {'detail': 'Erreur lors de la finalisation du quiz.'}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+        """Termine le quiz et calcule le score sur toutes les questions de la session."""
+        with transaction.atomic():
+            session = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            if session.statut != 'en_cours':
+                return Response({'detail': 'Ce quiz est déjà terminé.'}, status=status.HTTP_400_BAD_REQUEST)
 
-    @action(detail=True, methods=['post'])
-    def reinit(self, request, pk=None):
-        session = self.get_object()
-        if session.statut == 'en_cours':
-            session.statut = 'reinitialisee'
-            session.date_fin = timezone.now()
-           # Réinitialiser la session
-        new_session = SessionQuiz.objects.create(
-            utilisateur=session.utilisateur,
-            cycle=session.cycle,
-            choix_concours=session.choix_concours,
-            matiere=session.matiere,
-            lecon=session.lecon,
-            nb_questions=session.nb_questions
-        )
-        
-        # Copier les questions de l'ancienne session
-        new_session.questions.set(session.questions.all())
-        new_session.save()
-        serializer = self.get_serializer(new_session)
-        return Response(serializer.data)
-    
-    @action(detail=True, methods=['post'], url_path='finish')
-    def finish_quiz(self, request, pk=None):
-        """
-        Termine un quiz : marque la tentative comme terminée, calcule le score final
-        et met à jour le statut de la session.
-        """
-        session = self.get_object()
-        
-        try:
-            # Récupérer la tentative associée à cette session
-            from .models import Tentative, ReponseTentative
-            tentative = Tentative.objects.filter(session=session, utilisateur=request.user).first()
-            
-            if not tentative:
-                return Response(
-                    {'detail': 'Aucune tentative trouvée pour cette session.'}, 
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            if tentative.terminee:
-                return Response(
-                    {'detail': 'Cette tentative est déjà terminée.'}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Calculer le score final
-            reponses = ReponseTentative.objects.filter(tentative=tentative)
-            total_questions = reponses.count()
-            bonnes_reponses = reponses.filter(est_correct=True).count()
-            
-            if total_questions > 0:
-                score_final = (bonnes_reponses / total_questions) * 100
-            else:
-                score_final = 0
-            
-            # Calculer le temps total (somme des temps par question)
-            temps_total = sum(
-                reponse.temps_question_en_secondes or 0 
-                for reponse in reponses
-            )
-            
-            # Marquer la tentative comme terminée
+            tentative = self._tentative(session)
+            reponses = list(ReponseTentative.objects.filter(tentative=tentative))
+            # Les questions restées sans réponse comptent dans le total
+            total_questions = session.questions.count()
+            bonnes_reponses = len({r.question_id for r in reponses if r.est_correct})
+            score_final = bonnes_reponses / total_questions * 100 if total_questions else 0
+            temps_total = sum(r.temps_question_en_secondes or 0 for r in reponses)
+
             tentative.terminee = True
             tentative.score = score_final
             tentative.temps_total_en_secondes = temps_total
             tentative.save()
-            
-            # Mettre à jour la session
+
             session.statut = 'terminee'
             session.score = score_final
             session.date_fin = timezone.now()
             session.save()
-            
-            return Response({
-                'success': True,
-                'score_final': score_final,
-                'bonnes_reponses': bonnes_reponses,
-                'total_questions': total_questions,
-                'temps_total': temps_total,
-                'message': 'Quiz terminé avec succès !'
-            })
-            
-        except Exception as e:
-            logger.error(f'Erreur lors de la finalisation du quiz: {e}')
-            return Response(
-                {'detail': 'Erreur lors de la finalisation du quiz.'}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
+
+        return Response({
+            'success': True,
+            'score_final': score_final,
+            'bonnes_reponses': bonnes_reponses,
+            'total_questions': total_questions,
+            'temps_total': temps_total,
+            'message': 'Quiz terminé avec succès !'
+        })
 
     @action(detail=True, methods=['get'], url_path='corrections')
     def corrections(self, request, pk=None):
@@ -831,33 +629,22 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
                             'texte': choix.texte
                         })
                 
-                # Déterminer la réponse correcte
-                reponse_correcte = None
-                if question.type_question in ['choix_unique', 'choix_multiple', 'vrai_faux']:
-                    # Pour les questions à choix, trouver la lettre du bon choix
-                    choix_correct = question.choix.filter(est_correct=True).first()
-                    if choix_correct:
-                        choix_index = list(question.choix.all().order_by('id')).index(choix_correct)
-                        reponse_correcte = chr(65 + choix_index)  # A, B, C, D...
-                else:
-                    # Pour les questions texte, utiliser la réponse attendue
-                    reponse_correcte = question.reponse_attendue or "Réponse libre"
-                
+                choix_question = correction.choix_ordonnes(question)
+                reponse_correcte = correction.bonne_reponse_ena(question, choix_question) or 'Réponse libre'
+
                 # Déterminer la réponse de l'utilisateur
                 user_answer = None
                 is_correct = False
                 
                 if reponse:
-                    if reponse.choix:
-                        # Pour les réponses à choix
-                        choix_index = list(question.choix.all().order_by('id')).index(reponse.choix)
-                        user_answer = chr(65 + choix_index)  # A, B, C, D...
-                    elif reponse.texte_reponse:
-                        # Pour les réponses texte
+                    if (reponse.texte_reponse or '').strip('- '):
+                        # Texte libre, ou lettres d'un choix multiple (« AC »)
                         user_answer = reponse.texte_reponse
+                    elif reponse.choix in choix_question:
+                        user_answer = chr(65 + choix_question.index(reponse.choix))  # A, B, C, D...
                     else:
                         user_answer = "Pas de réponse"
-                    
+
                     is_correct = reponse.est_correct or False
                 else:
                     # Aucune réponse donnée pour cette question
@@ -955,7 +742,8 @@ class UtilisateurViewSet(viewsets.ModelViewSet):
 class QuestionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Question.objects.all().prefetch_related('choix')
     serializer_class = QuestionSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    # La banque contient les réponses : les candidats passent par sessions_quiz
+    permission_classes = [permissions.IsAdminUser]
 
     def get_queryset(self):
         queryset = super().get_queryset()
@@ -1000,7 +788,7 @@ class QuestionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
 class ChoixViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Choix.objects.all()
     serializer_class = ChoixSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAdminUser]  # contient les bonnes réponses
 
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -1012,7 +800,8 @@ import io
 from reportlab.pdfgen import canvas
 
 class TentativeViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
-    actions_ecriture = ('destroy',)
+    # Déplacer une tentative vers une autre session permettrait de rejouer un quiz déjà corrigé
+    actions_ecriture = ('update', 'partial_update', 'destroy')
     actions_admin = ('stats_par_cycle',)  # noms, e-mails et scores de tous les candidats
     queryset = Tentative.objects.all()
     serializer_class = TentativeSerializer
@@ -1389,7 +1178,7 @@ class TentativeViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         return Response(data, status=status.HTTP_200_OK)
 
 class ReponseTentativeViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
-    actions_ecriture = ('update', 'partial_update', 'destroy')
+    # Le candidat répond par sessions_quiz/<id>/submit_answer, qui contrôle la session
     queryset = ReponseTentative.objects.all()
     serializer_class = ReponseTentativeSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -3058,7 +2847,7 @@ class ENANavigationViewSet(viewsets.ViewSet):
 
 class QuestionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour la gestion des questions d'examen national ENA"""
-    actions_admin = ('valider_questions',)
+    actions_admin = ('valider_questions', 'list', 'retrieve')  # contient les bonnes réponses
     queryset = QuestionExamen.objects.all()
     serializer_class = QuestionExamenSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -4131,8 +3920,14 @@ def exam_stats(request):
 
 # === ViewSets pour les compositions nationales ===
 
-class SessionCompositionViewSet(viewsets.ModelViewSet):
-    """ViewSet pour les sessions de composition nationale"""
+class SessionCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
+    """
+    ViewSet pour les sessions de composition nationale.
+    Le candidat crée la session, demande les questions (le temps démarre), répond puis termine.
+    Aucune correction n'est donnée avant la fin.
+    """
+    actions_ecriture = ('update', 'partial_update', 'destroy')
+    NOMBRE_QUESTIONS = {'culture_aptitude': 40, 'anglais': 20, 'logique_combinee': 40}
     serializer_class = SessionCompositionSerializer
     permission_classes = [permissions.IsAuthenticated]
     
@@ -4157,10 +3952,29 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
             }
             duree_prevue = durees_matieres.get(matiere_combinee, 90)
         
-        if 'duree_prevue' not in serializer.validated_data:
-            serializer.validated_data['duree_prevue'] = duree_prevue
-        
-        serializer.save(utilisateur=self.request.user)
+        serializer.save(
+            utilisateur=self.request.user,
+            duree_prevue=duree_prevue,
+            questions_ids=self._tirer_questions(matiere_combinee),
+        )
+
+    def _tirer_questions(self, matiere_combinee):
+        """Tire les questions au sort, une seule fois par session"""
+        return list(QuestionExamen.objects.filter(
+            matiere_combinee=matiere_combinee, active=True
+        ).order_by('?').values_list('id', flat=True)[:self.NOMBRE_QUESTIONS.get(matiere_combinee, 40)])
+
+    def _session_verrouillee(self, pk):
+        """À appeler dans une transaction : aucune réponse ne peut s'intercaler pendant la clôture"""
+        return get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+
+    @staticmethod
+    def _choix(question):
+        """[('a', 'texte'), ...] pour les questions à choix"""
+        if question.type_question not in ('choix_unique', 'choix_multiple'):
+            return []
+        choix = [(lettre, getattr(question, f'choix_{lettre}')) for lettre in 'abcde']
+        return [(lettre, texte) for lettre, texte in choix if texte]
     
     @action(detail=False, methods=['get'], url_path='configuration/(?P<matiere_id>[^/.]+)')
     def configuration(self, request, matiere_id=None):
@@ -4260,272 +4074,123 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
     
     @action(detail=True, methods=['get'])
     def questions(self, request, pk=None):
-        """Récupérer les questions pour une session de composition - OPTIMISÉ"""
-        try:
-            # 🚀 OPTIMISATION: select_related pour éviter les requêtes N+1
-            session = SessionComposition.objects.select_related('utilisateur').get(
-                id=pk, utilisateur=request.user
-            )
-            
-            # Nombre de questions par matière
-            nombres_questions = {
-                'culture_aptitude': 40,
-                'anglais': 20,
-                'logique_combinee': 40
+        """Questions de la session, toujours les mêmes et sans leurs réponses. Le premier appel démarre le temps."""
+        with transaction.atomic():
+            session = self._session_verrouillee(pk)
+            if not session.date_debut and not session.est_terminee:
+                session.questions_ids = session.questions_ids or self._tirer_questions(session.matiere_combinee)
+                session.date_debut = timezone.now()
+                session.save(update_fields=['questions_ids', 'date_debut'])
+
+        questions = QuestionExamen.objects.in_bulk(session.questions_ids)
+        return Response([
+            {
+                'id': question.id,
+                'texte_question': question.texte,
+                'type_question': question.type_question,
+                'choix': [{'id': lettre, 'texte_choix': texte} for lettre, texte in self._choix(question)],
+                'image_base64': question.image_base64,
             }
-            
-            # Noms des matières pour les questions de démo
-            noms_matieres = {
-                'culture_aptitude': 'Culture générale et Aptitude verbale',
-                'anglais': 'Anglais',
-                'logique_combinee': 'Logique d\'organisation et Logique numérique'
-            }
-            
-            nombre_questions = nombres_questions.get(session.matiere_combinee, 40)
-            nom_matiere = noms_matieres.get(session.matiere_combinee, session.matiere_combinee)
-            
-            # 🚀 OPTIMISATION: Récupérer les questions avec only() pour réduire les données
-            questions = list(QuestionExamen.objects.filter(
-                matiere_combinee=session.matiere_combinee,
-                active=True
-            ).only(
-                'id', 'texte', 'type_question', 'bonne_reponse',
-                'choix_a', 'choix_b', 'choix_c', 'choix_d'
-            ).order_by('?')[:nombre_questions])
-            
-            # Si aucune question n'existe, générer des questions de démonstration
-            if not questions:
-                logger.warning(f'Aucune question trouvée pour {session.matiere_combinee}, génération de questions de démonstration')
-                questions_data = [
-                    {
-                        'id': i + 1,
-                        'texte_question': f'Question {i + 1} de {nom_matiere} (démonstration)',
-                        'type_question': 'choix_unique',
-                        'choix': [
-                            {'id': 'a', 'texte_choix': 'Option A', 'est_correcte': True},
-                            {'id': 'b', 'texte_choix': 'Option B', 'est_correcte': False},
-                            {'id': 'c', 'texte_choix': 'Option C', 'est_correcte': False},
-                            {'id': 'd', 'texte_choix': 'Option D', 'est_correcte': False},
-                        ]
-                    }
-                    for i in range(nombre_questions)
-                ]
-                return Response(questions_data)
-            
-            # 🚀 OPTIMISATION: Sérialisation en une seule passe avec list comprehension
-            questions_data = []
-            choix_map = [('a', 'A'), ('b', 'B'), ('c', 'C'), ('d', 'D')]
-            
-            for question in questions:
-                choix = []
-                if question.type_question in ['choix_unique', 'choix_multiple']:
-                    for lettre, label in choix_map:
-                        choix_texte = getattr(question, f'choix_{lettre}', '')
-                        if choix_texte:
-                            choix.append({
-                                'id': lettre,
-                                'texte_choix': choix_texte,
-                                'est_correcte': question.bonne_reponse == label
-                            })
-                
-                questions_data.append({
-                    'id': question.id,
-                    'texte_question': question.texte,
-                    'type_question': question.type_question,
-                    'choix': choix,
-                    'bonne_reponse': question.bonne_reponse,
-                    'reponse_attendue': question.reponse_attendue,
-                    'image_base64': question.image_base64,
-                    'explication': question.explication
-                })
-            
-            return Response(questions_data)
-            
-        except SessionComposition.DoesNotExist:
-            return Response(
-                {'error': 'Session non trouvée'}, 
-                status=status.HTTP_404_NOT_FOUND
-            )
-        except Exception as e:
-            logger.error(f'Erreur récupération questions composition: {e}')
-            return Response(
-                {'error': 'Erreur lors de la récupération des questions'}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-    
+            for question in (questions.get(i) for i in session.questions_ids) if question
+        ])
+
     @action(detail=True, methods=['post'])
     def submit_answer(self, request, pk=None):
-        """Soumettre une réponse pour une question de composition - OPTIMISÉ"""
-        try:
-            session = SessionComposition.objects.get(id=pk, utilisateur=request.user)
-            
-            question_id = request.data.get('question_id')
-            reponse_choisie = request.data.get('reponse_choisie') or request.data.get('reponse_donnee', '')
-            temps_reponse = request.data.get('temps_reponse', 0)
-            
-            if not question_id:
-                return Response({'detail': 'question_id est requis.'}, status=400)
-            
-            # Vérifier la réponse
-            try:
-                question = QuestionExamen.objects.get(id=question_id)
-                est_correct = False
-                bonne_reponse_affichee = question.bonne_reponse  # Par défaut pour QCM
-                
-                if reponse_choisie and reponse_choisie.strip():
-                    reponse_normalisee = reponse_choisie.strip()
-                    
-                    if question.type_question in ['choix_unique', 'choix_multiple']:
-                        # QCM: comparer avec bonne_reponse (A, B, C, D)
-                        bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
-                        est_correct = bonne_reponse_normalisee == reponse_normalisee.upper()
-                        
-                    elif question.type_question == 'vrai_faux':
-                        # Vrai/Faux: comparer avec bonne_reponse (VRAI/FAUX)
-                        bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
-                        est_correct = bonne_reponse_normalisee == reponse_normalisee.upper()
-                        
-                    elif question.type_question in ['texte_court', 'texte_long']:
-                        # Texte: comparer avec reponse_attendue
-                        reponse_attendue = (question.reponse_attendue or '').strip()
-                        bonne_reponse_affichee = reponse_attendue  # Afficher la vraie réponse attendue
-                        
-                        correction_mode = getattr(question, 'correction_mode', 'mot_cle')
-                        
-                        if correction_mode == 'exacte':
-                            # Correspondance exacte (insensible à la casse)
-                            est_correct = reponse_normalisee.lower() == reponse_attendue.lower()
-                        else:
-                            # Mode mot_cle par défaut: vérifie si les mots-clés sont présents
-                            # reponse_attendue peut contenir plusieurs mots-clés séparés par des virgules
-                            mots_cles = [m.strip().lower() for m in reponse_attendue.split(',') if m.strip()]
-                            reponse_lower = reponse_normalisee.lower()
-                            
-                            if mots_cles:
-                                # La réponse est correcte si elle contient au moins un mot-clé
-                                est_correct = any(mot_cle in reponse_lower for mot_cle in mots_cles)
-                    else:
-                        # Type inconnu: comparaison simple
-                        bonne_reponse_normalisee = (question.bonne_reponse or '').strip().upper()
-                        est_correct = bonne_reponse_normalisee == reponse_normalisee.upper()
-                
-                # Sauvegarder ou mettre à jour la réponse avec update_or_create (optimisé)
-                from .models import ReponseComposition
-                ReponseComposition.objects.update_or_create(
-                    session_composition=session,
-                    question_examen=question,
-                    defaults={
-                        'reponse_donnee': reponse_choisie,
-                        'est_correcte': est_correct,
-                        'temps_reponse': temps_reponse
-                    }
-                )
-                
-                return Response({
-                    'success': True,
-                    'est_correct': est_correct,
-                    'bonne_reponse': bonne_reponse_affichee,
-                    'explication': getattr(question, 'explication', None)
-                })
-                
-            except QuestionExamen.DoesNotExist:
-                # Question de démonstration - accepter sans validation
-                return Response({
-                    'success': True,
-                    'est_correct': reponse_choisie.upper() == 'A',  # Pour démo, A est toujours correct
-                    'bonne_reponse': 'A',
-                    'explication': 'Question de démonstration'
-                })
-                
-        except SessionComposition.DoesNotExist:
-            return Response({'error': 'Session non trouvée'}, status=404)
-        except Exception as e:
-            logger.error(f'Erreur submit_answer composition: {e}')
-            return Response({'error': str(e)}, status=500)
-    
+        """Enregistre une réponse, modifiable jusqu'à la fin. La correction n'est donnée qu'après la clôture."""
+        question_id = str(request.data.get('question_id') or '')
+        donnee = str(request.data.get('reponse_choisie') or request.data.get('reponse_donnee') or '').strip()
+
+        with transaction.atomic():
+            session = self._session_verrouillee(pk)
+            if session.est_terminee:
+                return Response({'detail': 'Cette composition est terminée.', 'code': 'terminee'}, status=409)
+            if session.temps_ecoule():
+                return Response({'detail': 'Le temps est écoulé.', 'code': 'temps_ecoule'}, status=409)
+            # Il faut avoir demandé les questions : c'est ce qui démarre le temps
+            if not session.date_debut or question_id not in map(str, session.questions_ids):
+                return Response({'detail': 'Question invalide pour cette session.'}, status=400)
+
+            question = get_object_or_404(QuestionExamen, pk=question_id)
+            ReponseComposition.objects.update_or_create(
+                session_composition=session,
+                question_examen=question,
+                defaults={
+                    'reponse_donnee': donnee,
+                    'est_correcte': correction.reponse_juste(question, donnee, question.correction_mode),
+                    'temps_reponse': correction.secondes(request.data.get('temps_reponse')),
+                }
+            )
+        return Response({'success': True})
+
     @action(detail=True, methods=['post'])
     def finish(self, request, pk=None):
-        """Terminer une session de composition et calculer le score - OPTIMISÉ"""
-        try:
-            session = SessionComposition.objects.get(id=pk, utilisateur=request.user)
-            
-            # Calculer le score avec le barème ENA : +0.5 bonne, -0.25 mauvaise, 0 pas de réponse
-            reponses = session.reponses_composition.all()
-            total_questions = reponses.count()
-            bonnes_reponses = reponses.filter(est_correcte=True).count()
-            temps_total = sum(r.temps_reponse for r in reponses)
-            
-            # Calcul du score ENA
-            score = 0
-            for reponse in reponses:
-                if reponse.est_correcte:
-                    score += 0.5
-                elif reponse.reponse_donnee:  # Mauvaise réponse
-                    score -= 0.25
-            score = max(0, score)  # Score minimum de 0
-            
-            # Mettre à jour la session
-            session.est_terminee = True
-            session.score_final = score
-            session.nombre_bonnes_reponses = bonnes_reponses
-            session.nombre_total_questions = total_questions
-            session.date_fin = timezone.now()
-            session.save()
-            
-            return Response({
-                'success': True,
-                'score': round(score, 2),
-                'bonnes_reponses': bonnes_reponses,
-                'total_questions': total_questions,
-                'temps_total': temps_total,
-                'message': 'Composition terminée avec succès !'
+        """Termine la composition et calcule le score une seule fois. Un nouvel appel renvoie le même résultat."""
+        with transaction.atomic():
+            session = self._session_verrouillee(pk)
+            if not session.est_terminee:
+                session.est_terminee = True
+                session.date_fin = timezone.now()
+                session.calculer_score()
+
+        return Response({
+            'success': True,
+            'score': round(session.score_final or 0, 2),
+            'bonnes_reponses': session.nombre_bonnes_reponses,
+            'total_questions': session.nombre_total_questions,
+            'temps_total': sum(r.temps_reponse for r in session.reponses_composition.all()),
+            'message': 'Composition terminée avec succès !'
+        })
+
+    @action(detail=True, methods=['get'])
+    def corrections(self, request, pk=None):
+        """Corrigé, au même format que sessions_quiz/<id>/corrections. Disponible après la fin seulement."""
+        session = self.get_object()
+        if not session.est_terminee:
+            return Response({'detail': "Cette composition n'est pas encore terminée."}, status=400)
+
+        reponses = {r.question_examen_id: r for r in session.reponses_composition.all()}
+        ids = session.questions_ids or list(reponses)
+        questions = QuestionExamen.objects.in_bulk(ids)
+        corrige = []
+        for question in (questions.get(i) for i in ids):
+            if not question:
+                continue
+            reponse = reponses.get(question.id)
+            corrige.append({
+                'question_id': question.id,
+                'question_text': question.texte,
+                'type_question': question.type_question,
+                'image_base64': question.image_base64,
+                'choix': [{'lettre': lettre.upper(), 'texte': texte} for lettre, texte in self._choix(question)],
+                'reponse_correcte': correction.bonne_reponse(question),
+                'user_answer': reponse.reponse_donnee if reponse else '',
+                'is_correct': bool(reponse and reponse.est_correcte),
+                'explication': question.explication,
             })
-            
-        except SessionComposition.DoesNotExist:
-            return Response({'error': 'Session non trouvée'}, status=404)
-        except Exception as e:
-            logger.error(f'Erreur finish composition: {e}')
-            return Response({'error': str(e)}, status=500)
-    
+        return Response(corrige)
+
     @action(detail=False, methods=['get'])
     def classement(self, request):
-        """Récupérer le classement national des candidats pour la composition"""
+        """Classement national : meilleure composition de chaque candidat, du score le plus haut au plus bas"""
         matiere = request.query_params.get('matiere', None)
-        
-        # Récupérer toutes les sessions terminées
+
+        # Les entraînements ne sont pas classés
         queryset = SessionComposition.objects.filter(
-            est_terminee=True
+            est_terminee=True, type_session='composition'
         ).select_related('utilisateur')
-        
+
         if matiere:
             queryset = queryset.filter(matiere_combinee=matiere)
-        
-        # Pour chaque utilisateur, garder uniquement le meilleur score
-        from django.db.models import Max
-        best_scores = queryset.values('utilisateur').annotate(
-            best_score=Max('score_final')
-        )
-        
-        # Récupérer les sessions correspondant aux meilleurs scores
+
+        # À score égal, la composition rendue la première passe devant
+        meilleures = {}
+        for session in queryset.order_by('-score_final', 'date_fin', 'id'):
+            meilleures.setdefault(session.utilisateur_id, session)
+
         classement_data = []
-        user_best_sessions = {}
-        
-        for session in queryset.order_by('-score_final', 'date_fin'):
-            user_id = session.utilisateur.id
-            if user_id not in user_best_sessions:
-                user_best_sessions[user_id] = session
-        
-        # Trier par date décroissante (plus récent en premier)
-        sorted_sessions = sorted(
-            user_best_sessions.values(),
-            key=lambda x: x.date_fin or timezone.now(),
-            reverse=True
-        )
-        
-        # Construire le classement avec les rangs
-        current_user_id = request.user.id if request.user.is_authenticated else None
-        
-        for rang, session in enumerate(sorted_sessions, 1):
+        current_user_id = request.user.id
+
+        for rang, session in enumerate(meilleures.values(), 1):
             user = session.utilisateur
             classement_data.append({
                 'id': session.id,
@@ -4583,8 +4248,6 @@ class ContenuPedagogiqueViewSet(viewsets.ModelViewSet):
         # Lecture ouverte (application mobile), écriture réservée aux administrateurs
         if self.action in ['list', 'retrieve', 'by_matiere']:
             return [AllowAny()]
-        if self.action in ['submit_answer', 'finish']:
-            return [permissions.IsAuthenticated()]
         return super().get_permissions()
 
     def get_queryset(self):
@@ -4653,113 +4316,6 @@ class ContenuPedagogiqueViewSet(viewsets.ModelViewSet):
             'per_page': per_page,
             'total_pages': (total + per_page - 1) // per_page
         })
-    
-    @action(detail=True, methods=['post'])
-    def submit_answer(self, request, pk=None):
-        """Soumettre une réponse pour une question"""
-        try:
-            session = SessionComposition.objects.get(id=pk, utilisateur=request.user)
-            question_id = request.data.get('question_id')
-            reponse_donnee = request.data.get('reponse_donnee', '')
-            temps_reponse = request.data.get('temps_reponse', 0)
-            
-            if not question_id:
-                return Response(
-                    {'error': 'question_id requis'}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            try:
-                question = QuestionExamen.objects.get(id=question_id)
-            except QuestionExamen.DoesNotExist:
-                return Response(
-                    {'error': 'Question non trouvée'}, 
-                    status=status.HTTP_404_NOT_FOUND
-                )
-            
-            # Vérifier si la réponse est correcte
-            est_correcte = False
-            
-            # Pour les QCM, vérifier si la lettre correspond à la bonne réponse
-            if question.type_question in ['choix_unique', 'choix_multiple', 'vrai_faux']:
-                bonne_reponse = question.bonne_reponse or ''
-                reponse_upper = reponse_donnee.upper().strip()
-                
-                if question.type_question == 'choix_multiple':
-                    # Pour les choix multiples, comparer les ensembles de lettres
-                    bonnes_lettres = set(bonne_reponse.upper().replace(',', '').replace(' ', ''))
-                    reponses_lettres = set(reponse_upper.replace(',', '').replace(' ', ''))
-                    est_correcte = bonnes_lettres == reponses_lettres
-                else:
-                    # Pour choix unique et vrai/faux
-                    est_correcte = reponse_upper == bonne_reponse.upper().strip()
-            elif question.type_question in ['texte_court', 'texte_long']:
-                # Pour les questions textuelles, comparer avec reponse_attendue
-                reponse_attendue = question.reponse_attendue or ''
-                est_correcte = reponse_donnee.strip().lower() == reponse_attendue.strip().lower()
-            
-            # Créer ou mettre à jour la réponse
-            reponse, created = ReponseComposition.objects.update_or_create(
-                session_composition=session,
-                question_examen=question,
-                defaults={
-                    'reponse_donnee': reponse_donnee,
-                    'est_correcte': est_correcte,
-                    'temps_reponse': temps_reponse
-                }
-            )
-            
-            return Response({
-                'success': True,
-                'est_correct': est_correcte,
-                'est_correcte': est_correcte,
-                'reponse_id': reponse.id,
-                'explication': question.explication or '',
-                'bonne_reponse': question.bonne_reponse or ''
-            })
-            
-        except Exception as e:
-            logger.error(f'Erreur soumission réponse composition: {e}')
-            return Response(
-                {'error': 'Erreur lors de la soumission de la réponse'}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
-    
-    @action(detail=True, methods=['post'])
-    def finish(self, request, pk=None):
-        """Terminer une session de composition et calculer le score"""
-        try:
-            session = SessionComposition.objects.get(id=pk, utilisateur=request.user)
-            
-            if session.est_terminee:
-                return Response(
-                    {'error': 'Cette session est déjà terminée'}, 
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-            
-            # Marquer la session comme terminée
-            session.date_fin = timezone.now()
-            session.est_terminee = True
-            
-            # Calculer le score final
-            score_final = session.calculer_score()
-            
-            return Response({
-                'success': True,
-                'score_final': score_final,
-                'bonnes_reponses': session.nombre_bonnes_reponses,
-                'total_questions': session.nombre_total_questions,
-                'nombre_bonnes_reponses': session.nombre_bonnes_reponses,
-                'nombre_total_questions': session.nombre_total_questions,
-                'pourcentage': (session.nombre_bonnes_reponses / session.nombre_total_questions * 100) if session.nombre_total_questions > 0 else 0
-            })
-            
-        except Exception as e:
-            logger.error(f'Erreur finalisation composition: {e}')
-            return Response(
-                {'error': 'Erreur lors de la finalisation de la composition'}, 
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR
-            )
 
 
 @api_view(['GET'])
@@ -6075,7 +5631,7 @@ from .serializers import (
     SousCategorieFPSerializer, SousCategorieFPDetailSerializer,
     DomaineFPSerializer, DomaineFPDetailSerializer,
     LeconFPSerializer, LeconFPDetailSerializer,
-    QuestionFPSerializer,
+    QuestionFPSerializer, QuestionFPPassageSerializer, LeconFPPublicSerializer,
     SessionQuizFPSerializer, SessionQuizFPDetailSerializer,
     ReponseFPSerializer
 )
@@ -6207,7 +5763,7 @@ class LeconFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     
     def get_serializer_class(self):
         if self.action == 'retrieve':
-            return LeconFPDetailSerializer
+            return LeconFPDetailSerializer if self.request.user.is_staff else LeconFPPublicSerializer
         return LeconFPSerializer
     
     @action(detail=True, methods=['get'])
@@ -6215,8 +5771,8 @@ class LeconFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         """Liste des questions d'une leçon"""
         lecon = self.get_object()
         questions = lecon.questions_fp.filter(active=True)
-        serializer = QuestionFPSerializer(questions, many=True)
-        return Response(serializer.data)
+        serializer = QuestionFPSerializer if request.user.is_staff else QuestionFPPassageSerializer
+        return Response(serializer(questions, many=True).data)
     
     @action(detail=True, methods=['post'])
     def start_quiz(self, request, pk=None):
@@ -6231,13 +5787,14 @@ class LeconFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         session = SessionQuizFP.objects.create(
             utilisateur=request.user,
             lecon=lecon,
-            nombre_total_questions=len(questions)
+            nombre_total_questions=len(questions),
+            questions_ids=[q.id for q in questions]
         )
         
         return Response({
             'session_id': session.id,
             'lecon': LeconFPSerializer(lecon).data,
-            'questions': QuestionFPSerializer(questions, many=True).data,
+            'questions': QuestionFPPassageSerializer(questions, many=True).data,
             'total_questions': len(questions)
         })
 
@@ -6246,7 +5803,7 @@ class QuestionFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Questions Fonction Publique"""
     queryset = QuestionFP.objects.all()
     serializer_class = QuestionFPSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [permissions.IsAdminUser]  # contient les bonnes réponses
     
     def get_queryset(self):
         queryset = QuestionFP.objects.all()
@@ -6286,55 +5843,56 @@ class SessionQuizFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     
     @action(detail=True, methods=['post'])
     def submit_answer(self, request, pk=None):
-        """Soumettre une réponse"""
-        session = self.get_object()
-        question_id = request.data.get('question_id')
-        reponse_donnee = request.data.get('reponse_donnee', '')
-        temps_reponse = request.data.get('temps_reponse', 0)
-        
-        try:
-            question = QuestionFP.objects.get(id=question_id)
-            est_correcte = question.verifier_reponse(reponse_donnee)
-            
-            ReponseFP.objects.update_or_create(
-                session=session,
-                question=question,
-                defaults={
-                    'reponse_donnee': reponse_donnee,
-                    'est_correcte': est_correcte,
-                    'temps_reponse': temps_reponse
-                }
-            )
-            
-            return Response({
-                'success': True,
-                'est_correcte': est_correcte,
-                'bonne_reponse': question.reponse_attendue if question.type_question in ['texte_court', 'texte_long'] else question.bonne_reponse,
-                'explication': question.explication
-            })
-        except QuestionFP.DoesNotExist:
-            return Response({'error': 'Question non trouvée'}, status=404)
-    
+        """Enregistre une réponse et renvoie sa correction. Seule la première réponse compte."""
+        question_id = str(request.data.get('question_id') or '')
+
+        with transaction.atomic():
+            session = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            question = session.lecon.questions_fp.filter(id=question_id).first() if question_id.isdigit() else None
+            # questions_ids est vide pour les sessions commencées avant son ajout
+            if not question or (session.questions_ids and question.id not in session.questions_ids):
+                return Response({'error': 'Question invalide pour cette session.'}, status=400)
+
+            reponse = session.reponses_fp.filter(question=question).first()
+            if not reponse:
+                if session.statut != 'en_cours':
+                    return Response({'error': 'Ce quiz est terminé.', 'code': 'terminee'}, status=409)
+                donnee = str(request.data.get('reponse_donnee') or '')
+                reponse = ReponseFP.objects.create(
+                    session=session,
+                    question=question,
+                    reponse_donnee=donnee,
+                    est_correcte=question.verifier_reponse(donnee),
+                    temps_reponse=correction.secondes(request.data.get('temps_reponse')),
+                )
+
+        return Response({
+            'success': True,
+            'est_correcte': reponse.est_correcte,
+            'bonne_reponse': correction.bonne_reponse(question),
+            'explication': question.explication
+        })
+
     @action(detail=True, methods=['post'])
     def finish(self, request, pk=None):
-        """Terminer le quiz"""
-        session = self.get_object()
-        reponses = session.reponses_fp.all()
-        bonnes_reponses = reponses.filter(est_correcte=True).count()
-        total = reponses.count()
-        
-        session.statut = 'terminee'
-        session.nombre_bonnes_reponses = bonnes_reponses
-        session.score = (bonnes_reponses / total * 100) if total > 0 else 0
-        session.date_fin = timezone.now()
-        session.temps_total_secondes = sum(r.temps_reponse for r in reponses)
-        session.save()
-        
+        """Termine le quiz une seule fois. Un nouvel appel renvoie le même résultat."""
+        with transaction.atomic():
+            session = get_object_or_404(self.get_queryset().select_for_update(), pk=pk)
+            if session.statut == 'en_cours':
+                reponses = list(session.reponses_fp.all())
+                total = session.nombre_total_questions
+                session.statut = 'terminee'
+                session.nombre_bonnes_reponses = sum(r.est_correcte for r in reponses)
+                session.score = session.nombre_bonnes_reponses / total * 100 if total else 0
+                session.date_fin = timezone.now()
+                session.temps_total_secondes = sum(r.temps_reponse for r in reponses)
+                session.save()
+
         return Response({
             'success': True,
             'score': session.score,
-            'bonnes_reponses': bonnes_reponses,
-            'total_questions': total
+            'bonnes_reponses': session.nombre_bonnes_reponses,
+            'total_questions': session.nombre_total_questions
         })
 
 

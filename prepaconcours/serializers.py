@@ -308,6 +308,20 @@ class QuestionDetailSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = ['date_ajout']
 
+class ChoixPublicSerializer(serializers.ModelSerializer):
+    """Choix sans indiquer s'il est correct"""
+    class Meta:
+        model = Choix
+        fields = ['id', 'texte']
+
+class QuestionPassageSerializer(QuestionDetailSerializer):
+    """Question envoyée pendant un quiz : ni bonne réponse, ni explication"""
+    choix = ChoixPublicSerializer(many=True, read_only=True)
+
+    class Meta(QuestionDetailSerializer.Meta):
+        fields = [f for f in QuestionDetailSerializer.Meta.fields
+                  if f not in ('reponse_attendue', 'explication', 'correction_mode')]
+
 class MatiereNestedSerializer(serializers.ModelSerializer):
     class Meta:
         model = Matiere
@@ -636,11 +650,16 @@ class SessionCompositionSerializer(serializers.ModelSerializer):
     utilisateur = serializers.PrimaryKeyRelatedField(read_only=True)
     utilisateur_nom = serializers.CharField(source='utilisateur.nom_complet', read_only=True)
     matiere_combinee_display = serializers.CharField(source='get_matiere_combinee_display', read_only=True)
-    
+    nombre_questions = serializers.SerializerMethodField()
+
     class Meta:
         model = SessionComposition
-        fields = ['id', 'matiere_combinee', 'type_session', 'date_creation', 'date_debut', 'date_fin', 'duree_prevue', 'score_final', 'nombre_bonnes_reponses', 'nombre_total_questions', 'utilisateur', 'utilisateur_nom', 'matiere_combinee_display']
-        read_only_fields = ('utilisateur', 'date_creation', 'score_final', 'nombre_bonnes_reponses', 'nombre_total_questions', 'duree_prevue')
+        fields = ['id', 'matiere_combinee', 'type_session', 'date_creation', 'date_debut', 'date_fin', 'duree_prevue', 'score_final', 'nombre_bonnes_reponses', 'nombre_total_questions', 'nombre_questions', 'utilisateur', 'utilisateur_nom', 'matiere_combinee_display']
+        read_only_fields = ('utilisateur', 'date_creation', 'date_debut', 'date_fin', 'score_final', 'nombre_bonnes_reponses', 'nombre_total_questions', 'duree_prevue')
+
+    def get_nombre_questions(self, obj):
+        """Nombre de questions tirées au sort, connu avant de commencer"""
+        return len(obj.questions_ids)
 
 class ReponseCompositionSerializer(serializers.ModelSerializer):
     """Serializer pour les réponses de composition"""
@@ -804,6 +823,14 @@ class QuestionFPSerializer(serializers.ModelSerializer):
         return obj.get_full_path()
 
 
+class QuestionFPPassageSerializer(QuestionFPSerializer):
+    """Question envoyée au candidat : ni bonne réponse, ni explication"""
+
+    class Meta(QuestionFPSerializer.Meta):
+        fields = [f for f in QuestionFPSerializer.Meta.fields
+                  if f not in ('bonne_reponse', 'reponse_attendue', 'explication')]
+
+
 class LeconFPSerializer(serializers.ModelSerializer):
     """Serializer pour les leçons Fonction Publique"""
     domaine_nom = serializers.CharField(source='domaine.nom', read_only=True)
@@ -829,6 +856,14 @@ class LeconFPDetailSerializer(LeconFPSerializer):
     """Serializer détaillé avec les questions"""
     questions = QuestionFPSerializer(source='questions_fp', many=True, read_only=True)
     
+    class Meta(LeconFPSerializer.Meta):
+        fields = LeconFPSerializer.Meta.fields + ['questions']
+
+
+class LeconFPPublicSerializer(LeconFPSerializer):
+    """Leçon et ses questions, sans les réponses"""
+    questions = QuestionFPPassageSerializer(source='questions_fp', many=True, read_only=True)
+
     class Meta(LeconFPSerializer.Meta):
         fields = LeconFPSerializer.Meta.fields + ['questions']
 
