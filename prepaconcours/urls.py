@@ -36,7 +36,7 @@ from .views import (
     # Cours Fonction Publique (PDF/Video)
     MatiereCoursFPViewSet, LeconCoursFPViewSet
 )
-from .views_auth import login_view, profile_view
+from .views_auth import code_pin_view, login_view, profile_view
 # Import des vues IA
 from .views_ai import ai_chat
 # Import des vues push notifications
@@ -154,6 +154,7 @@ urlpatterns = [
     
     # Endpoints d'authentification Ma Caisse (priorité haute)
     path('auth/login/', login_view, name='auth-login'),
+    path('auth/code-pin/', code_pin_view, name='auth-code-pin'),
     path('auth/profile/', profile_view, name='auth-profile'),
     
     # Endpoints CinetPay (webhook et retour)

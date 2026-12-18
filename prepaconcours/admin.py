@@ -11,7 +11,7 @@ from .utils import notify_ip_reset
 @admin.register(Utilisateur)
 class UtilisateurAdmin(BaseUserAdmin):
     fieldsets = (
-        (None, {'fields': ('email', 'telephone', 'password', 'nom_complet', 'is_active', 'is_admin')}),
+        (None, {'fields': ('email', 'username', 'telephone', 'password', 'nom_complet', 'is_active', 'is_admin')}),
         ('Permissions', {'fields': ('is_superuser', 'groups', 'user_permissions')}),
         ('Infos connexion', {'fields': ('last_login_ip', 'last_login_ua', 'last_login_device')}),
         ('Dates', {'fields': ('date_inscription', 'last_login')}),
@@ -24,7 +24,7 @@ class UtilisateurAdmin(BaseUserAdmin):
         }),
     )
     list_display = ('nom_complet', 'email', 'telephone', 'is_admin', 'is_active')
-    search_fields = ('nom_complet', 'email', 'telephone')
+    search_fields = ('nom_complet', 'email', 'username', 'telephone')
     list_filter = ('is_admin', 'is_active', 'auth_provider')
     ordering = ('nom_complet',)
     filter_horizontal = ('groups', 'user_permissions',)

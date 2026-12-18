@@ -301,7 +301,7 @@ class ClassementExamenSerializer(serializers.ModelSerializer):
 class UtilisateurSerializer(serializers.ModelSerializer):
     class Meta:
         model = Utilisateur
-        exclude = ['password']
+        exclude = ['password', 'code_pin', 'pin_echecs', 'pin_bloque_jusqua']
 
 class QuestionChoixSerializer(serializers.ModelSerializer):
     class Meta:
@@ -542,17 +542,59 @@ from rest_framework import serializers
 
 Utilisateur = get_user_model()
 
+from django.contrib.auth.hashers import make_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import translation
+from .identification import comptes_du_telephone, erreur_code_pin, erreur_nom_utilisateur, normaliser_telephone
+
 class RegisterSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, required=True, validators=[validate_password])
+    password = serializers.CharField(write_only=True, required=True)
+    email = serializers.EmailField(max_length=150)
+    # Facultatifs pour les versions de l'application déjà installées
+    username = serializers.CharField(required=False, allow_blank=True)
+    code_pin = serializers.CharField(required=False, allow_blank=True, write_only=True)
+
     class Meta:
         model = Utilisateur
-        fields = ('nom_complet', 'email', 'telephone', 'password', 'auth_provider')
+        fields = ('nom_complet', 'email', 'telephone', 'username', 'password', 'code_pin', 'auth_provider')
+
+    def validate_password(self, valeur):
+        with translation.override('fr'):
+            try:
+                validate_password(valeur)
+            except DjangoValidationError as erreur:
+                raise serializers.ValidationError([str(m) for m in erreur.messages])
+        return valeur
+
+    def validate_email(self, valeur):
+        if Utilisateur.objects.filter(email__iexact=valeur).exists():
+            raise serializers.ValidationError('Un compte existe déjà avec cet email.')
+        return valeur
+
+    def validate_telephone(self, valeur):
+        if not valeur:
+            return None
+        if len(normaliser_telephone(valeur)) < 8:
+            raise serializers.ValidationError('Numéro de téléphone invalide.')
+        if comptes_du_telephone(valeur):
+            raise serializers.ValidationError('Un compte existe déjà avec ce numéro.')
+        return normaliser_telephone(valeur)
+
+    def validate_username(self, valeur):
+        if valeur and (erreur := erreur_nom_utilisateur(valeur)):
+            raise serializers.ValidationError(erreur)
+        return valeur or None
+
+    def validate_code_pin(self, valeur):
+        if valeur and (erreur := erreur_code_pin(valeur)):
+            raise serializers.ValidationError(erreur)
+        return valeur
+
     def create(self, validated_data):
-        password = validated_data.pop('password')
-        user = Utilisateur.objects.create_user(**validated_data)
-        user.set_password(password)
-        user.save()
-        return user
+        pin = validated_data.pop('code_pin', '')
+        if pin:
+            validated_data['code_pin'] = make_password(pin)
+        return Utilisateur.objects.create_user(**validated_data)
 
 class PasswordResetSerializer(serializers.Serializer):
     email = serializers.EmailField()

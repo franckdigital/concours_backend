@@ -570,3 +570,94 @@ class RangementTest(TestCase):
         synonymes.refresh_from_db()
         self.assertEqual(synonymes.get_full_path(), 'Aptitude Verbale > Vocabulaire > Synonymes > Exercices > Synonymes 1')
         self.assertEqual(Lecon.objects.filter(id__in=[manuelle.id, evaluation.id], domaine__isnull=True).count(), 2)
+
+
+class ConnexionTest(TestCase):
+    INSCRIPTION = {
+        'nom_complet': 'Awa Kone', 'email': 'awa@test.ci', 'telephone': '+225 07 12 34 56 78',
+        'username': 'Awa.K', 'password': 'Cocody-2026', 'code_pin': '4826',
+    }
+
+    def setUp(self):
+        self.client = APIClient()
+
+    def inscrire(self, **champs):
+        return self.client.post('/api/auth/register/', {**self.INSCRIPTION, **champs}, format='json')
+
+    def connecter(self, identifiant, **secret):
+        return self.client.post('/api/auth/login/', {'username': identifiant, **secret}, format='json')
+
+    def test_connexion_par_chaque_identifiant(self):
+        self.assertEqual(self.inscrire().status_code, 201)
+        user = Utilisateur.objects.get()
+        self.assertNotIn('4826', user.code_pin)
+        self.assertEqual(user.telephone, '0712345678')
+        for identifiant in ('awa.k', 'AWA@test.ci', '0712345678', '07 12 34 56 78', '+2250712345678'):
+            for secret in ({'password': 'Cocody-2026'}, {'code_pin': '4826'}):
+                reponse = self.connecter(identifiant, **secret)
+                self.assertEqual(reponse.status_code, 200, (identifiant, reponse.data))
+                self.assertEqual(reponse.data['user']['username'], 'Awa.K')
+        self.assertEqual(self.connecter('awa.k', password='4826').status_code, 401)
+        self.assertEqual(self.connecter('inconnu', code_pin='4826').status_code, 401)
+
+    def test_inscription_refusee_avec_le_champ_en_cause(self):
+        self.inscrire()
+        autre = {'email': 'b@test.ci', 'telephone': '0500000001', 'username': 'bob'}
+        for champ, valeur in (('email', 'AWA@test.ci'), ('telephone', '0712345678'), ('username', 'awa.k'),
+                              ('username', '0500000001'), ('code_pin', '123'), ('code_pin', '1234'),
+                              ('code_pin', '0000'), ('code_pin', '٤٨٢٦')):
+            reponse = self.inscrire(**{**autre, champ: valeur})
+            self.assertEqual(reponse.status_code, 400, (champ, valeur))
+            self.assertEqual(list(reponse.data), [champ])
+
+    def test_ancienne_application_sans_pin_ni_nom(self):
+        for i in (1, 2):
+            reponse = self.client.post('/api/auth/register/', {
+                'nom_complet': 'Ancien', 'email': f'a{i}@test.ci', 'telephone': f'050000000{i}',
+                'password': 'Cocody-2026'}, format='json')
+            self.assertEqual(reponse.status_code, 201, reponse.data)
+        self.assertEqual(self.connecter('a1@test.ci', code_pin='4826').status_code, 401)
+
+    def test_pin_bloque_apres_cinq_echecs(self):
+        self.inscrire()
+        for _ in range(5):
+            self.assertEqual(self.connecter('awa.k', code_pin='9137').status_code, 401)
+        self.assertEqual(self.connecter('awa.k', code_pin='4826').status_code, 429)
+        self.assertEqual(self.connecter('awa.k', password='Cocody-2026').status_code, 200)
+        self.assertEqual(self.connecter('awa.k', code_pin='4826').status_code, 200)
+
+    def test_blocage_du_pin_de_plus_en_plus_long(self):
+        self.inscrire()
+        Utilisateur.objects.update(pin_echecs=9)
+        self.connecter('awa.k', code_pin='9137')
+        attente = Utilisateur.objects.get().pin_bloque_jusqua - timezone.now()
+        self.assertTrue(timedelta(minutes=29) < attente <= timedelta(minutes=30))
+
+    def test_administrateur_sans_pin(self):
+        self.inscrire()
+        Utilisateur.objects.update(is_admin=True)
+        self.assertEqual(self.connecter('awa.k', code_pin='4826').status_code, 401)
+        self.assertEqual(self.connecter('awa.k', password='Cocody-2026').status_code, 200)
+
+    def test_telephone_partage_par_d_anciens_comptes(self):
+        for i in (1, 2):
+            Utilisateur.objects.create_user(f'a{i}@test.ci', '07 00 00 00 00', f'secret-{i}', nom_complet='A')
+        self.assertEqual(self.connecter('0700000000', password='secret-2').data['user']['email'], 'a2@test.ci')
+        self.assertEqual(self.connecter('0700000000', code_pin='4826').status_code, 401)
+
+    def test_definir_son_pin_apres_coup(self):
+        user = Utilisateur.objects.create_user('old@test.ci', '0500000009', 'Cocody-2026', nom_complet='Old')
+        envoi = {'password': 'Cocody-2026', 'code_pin': '4826', 'username': 'old'}
+        self.assertEqual(self.client.post('/api/auth/code-pin/', envoi, format='json').status_code, 401)
+        self.client.force_authenticate(user)
+        refus = self.client.post('/api/auth/code-pin/', {**envoi, 'password': 'faux'}, format='json')
+        self.assertEqual(list(refus.data), ['password'])
+        self.assertEqual(self.client.post('/api/auth/code-pin/', envoi, format='json').status_code, 200)
+        self.client.force_authenticate(None)
+        self.assertEqual(self.connecter('old', code_pin='4826').status_code, 200)
+
+    def test_pin_jamais_renvoye(self):
+        self.inscrire()
+        admin = Utilisateur.objects.create_superuser('admin@test.ci', 'x', nom_complet='Admin')
+        self.client.force_authenticate(admin)
+        self.assertNotContains(self.client.get('/api/utilisateurs/'), 'code_pin')
