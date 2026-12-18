@@ -1312,7 +1312,10 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
             )
             
         # Classeur à plusieurs feuilles : cycles, matières, leçons, quiz, évaluations
-        if request.data.get('import_type') == 'complet':
+        # (reconnu aussi quand le type « questions », choisi par défaut, n'a pas été changé)
+        from .import_complet import est_classeur_complet
+        type_demande = request.data.get('import_type', 'questions')
+        if type_demande == 'complet' or (type_demande == 'questions' and est_classeur_complet(file)):
             return self._importer_complet(request, file)
 
         print("[IMPORTS CREATE] Début lecture du fichier Excel", file=sys.stderr)
@@ -1482,6 +1485,8 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                         'categorie_nom': clean_value(row.get('categorie_nom', ''), 'categorie_nom'),
                         'sous_categorie_nom': clean_value(row.get('sous_categorie_nom', ''), 'sous_categorie_nom'),
                         'domaine_nom': clean_value(row.get('domaine_nom', ''), 'domaine_nom'),
+                        'reponse_attendue': clean_value(row.get('reponse_attendue', '')),
+                        'image_base64': clean_value(row.get('image_base64', '')),
                         'choix': []
                     }
                     
@@ -1508,7 +1513,7 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                 explication = clean_value(row.get(f'choix_{lettre}_explication', ''), f'choix_{lettre}_explication')
                                 
                                 # Déterminer si ce choix est correct basé sur bonne_reponse
-                                est_correct = (lettre.upper() == bonne_reponse)
+                                est_correct = lettre.upper() in correction.lettres(bonne_reponse)
                                 
                                 question_data['choix'].append({
                                     'texte': clean_value(choix_texte),
@@ -1538,6 +1543,13 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                     })
                         
                         print(f"  - Total choix trouvés: {len(question_data['choix'])}")
+                    
+                    elif question_data['type_question'] == 'vrai_faux':
+                        bonne_reponse = correction.vrai_faux(clean_value(row.get('bonne_reponse', '')))
+                        question_data['choix'] = [
+                            {'texte': 'Vrai', 'est_correct': bonne_reponse == 'VRAI', 'explication': ''},
+                            {'texte': 'Faux', 'est_correct': bonne_reponse == 'FAUX', 'explication': ''},
+                        ]
                     
                     questions_data.append(question_data)
                 
@@ -1678,6 +1690,8 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                     'type_question': type_question,
                                     'explication': q_data.get('explication', ''),
                                     'temps_limite': q_data.get('temps_limite'),
+                                    'reponse_attendue': q_data.get('reponse_attendue') or None,
+                                    'image_base64': q_data.get('image_base64') or None,
                                     'matiere': matiere,  # Définir la matière pour compatibilité avec le frontend
                                     'lecon': lecon
                                 }
@@ -1696,7 +1710,7 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                                 print(f"  - Question créée avec l'ID: {question.id}")
                                 
                                 # Création des choix si nécessaire (seulement pour les nouvelles questions)
-                                if created and q_data['type_question'].lower() in ['choix_unique', 'choix_multiple'] and q_data.get('choix'):
+                                if created and q_data['type_question'].lower() in ['choix_unique', 'choix_multiple', 'vrai_faux'] and q_data.get('choix'):
                                     print(f"  - Création de {len(q_data['choix'])} choix...")
                                     for choix_data in q_data['choix']:
                                         Choix.objects.get_or_create(
@@ -1762,6 +1776,7 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                     'preview_data': questions_data[:10] if is_preview else None,
                     'total_rows': len(questions_data),
                     'created': created_count,
+                    'nombre_elements_importes': created_count,  # affiché par l'admin
                     'errors': errors
                 })
                 

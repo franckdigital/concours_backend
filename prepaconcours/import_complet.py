@@ -8,7 +8,7 @@ fichier peut donc être importé plusieurs fois. À la moindre erreur, rien n'es
 import pandas as pd
 from django.db import transaction
 
-from .correction import TYPES_TEXTE
+from .correction import TYPES_TEXTE, vrai_faux
 from .models import CHOIX_CONCOURS, TOURS_ENA, Choix, Cycle, Lecon, Matiere, Question
 
 FEUILLES = {
@@ -114,7 +114,8 @@ def _choix(ligne, type_question):
 
     bonne_reponse = _obligatoire(ligne, 'bonne_reponse').upper()
     if type_question == 'vrai_faux':
-        _parmi(bonne_reponse, ['VRAI', 'FAUX'], 'bonne_reponse')
+        # Excel transforme VRAI et FAUX saisis au clavier en booléens, lus « TRUE » et « FALSE »
+        bonne_reponse = _parmi(vrai_faux(bonne_reponse) or bonne_reponse, ['VRAI', 'FAUX'], 'bonne_reponse')
         return [('Vrai', bonne_reponse == 'VRAI'), ('Faux', bonne_reponse == 'FAUX')]
 
     textes = {lettre: ligne.get(f'choix_{lettre.lower()}') for lettre in 'ABCDE'}
@@ -167,6 +168,17 @@ IMPORTEURS = {
     'Quiz': _importer_question('quiz'),
     'Evaluations': _importer_question('evaluation'),
 }
+
+
+def est_classeur_complet(fichier):
+    """Vrai si le fichier contient une des feuilles du classeur complet"""
+    try:
+        with pd.ExcelFile(fichier, engine='openpyxl') as classeur:
+            return bool(set(FEUILLES) & set(classeur.sheet_names))
+    except Exception:
+        return False  # fichier illisible : l'import demandé signalera l'erreur
+    finally:
+        fichier.seek(0)
 
 
 def importer_classeur(fichier):

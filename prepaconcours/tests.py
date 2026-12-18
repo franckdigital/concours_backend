@@ -19,9 +19,9 @@ class ImportCompletTest(TestCase):
         self.client = APIClient()
         self.client.force_authenticate(self.admin)
 
-    def importer(self, contenu):
+    def importer(self, contenu, import_type='complet', url='/api/imports/'):
         fichier = SimpleUploadedFile('seed.xlsx', contenu)
-        return self.client.post('/api/imports/', {'file': fichier, 'import_type': 'complet'}, format='multipart')
+        return self.client.post(url, {'file': fichier, 'import_type': import_type}, format='multipart')
 
     def classeur_modifie(self, feuille, ligne, colonne, valeur):
         feuilles = pd.read_excel(SEED, sheet_name=None, dtype=str, keep_default_na=False)
@@ -45,8 +45,30 @@ class ImportCompletTest(TestCase):
         self.assertEqual(Question.objects.count(), total)
         self.assertEqual(ImportExcel.objects.count(), 2)
 
+    def test_classeur_reconnu_avec_le_type_par_defaut(self):
+        reponse = self.importer(SEED.read_bytes(), 'questions')
+        self.assertEqual(reponse.status_code, 200, reponse.data)
+        self.assertEqual(Question.objects.count(), 60)
+
     def test_bonnes_reponses(self):
         self.importer(SEED.read_bytes())
+        self.verifier_bonnes_reponses()
+
+    def test_vrai_faux_converti_par_excel(self):
+        self.assertEqual(self.importer(self.classeur_modifie('Quiz', 2, 'bonne_reponse', True)).status_code, 200)
+        self.verifier_bonnes_reponses()
+
+    def test_fichiers_au_format_des_modeles(self):
+        quiz = self.importer((SEED.parent / 'seed_quiz.xlsx').read_bytes(), 'questions')
+        self.assertEqual((quiz.status_code, quiz.data['created'], quiz.data['errors']), (200, 30, []))
+        self.assertFalse(Lecon.objects.filter(type_lecon='quiz', domaine=None).exists())
+        evaluation = self.importer(
+            (SEED.parent / 'seed_evaluations.xlsx').read_bytes(), url='/api/admin/import-questions-evaluation/')
+        self.assertEqual(evaluation.data['rapport'],
+                         {'questions_importees': 30, 'questions_echouees': 0, 'erreurs': []})
+        self.verifier_bonnes_reponses()
+
+    def verifier_bonnes_reponses(self):
         for feuille, source in (('Quiz', 'quiz'), ('Evaluations', 'evaluation')):
             for ligne in pd.read_excel(SEED, sheet_name=feuille, dtype=str, keep_default_na=False).to_dict('records'):
                 question = Question.objects.get(texte=ligne['texte'], type_source=source)
