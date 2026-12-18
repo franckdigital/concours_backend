@@ -1,6 +1,8 @@
 """
-Range dans la hiérarchie les questions de quiz de culture générale importées sans catégorie ni domaine :
-celles des leçons « Capitales d'Afrique 1 », « Histoire : les grandes dates 2 »...
+Range dans la hiérarchie les leçons de quiz importées sans catégorie ni domaine.
+
+Culture générale : chaque question va dans la leçon de son pays ou de son thème.
+Autres matières : la leçon garde son nom et ses questions, elle est seulement placée sous sa thématique.
 """
 from collections import defaultdict
 
@@ -8,6 +10,7 @@ from django.db import transaction
 
 from .generateur.base import cle
 from .generateur.hierarchie import MATIERE, ranger
+from .generateur.thematiques import THEMATIQUES, regrouper
 from .models import Lecon, Question, SessionQuiz
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_domaine, trouver_ou_creer_lecon
 
@@ -38,3 +41,26 @@ def ranger_culture_generale():
     SessionQuiz.objects.filter(lecon__in=vides).update(lecon=None)
     Lecon.objects.filter(id__in=vides).delete()
     return deplacees
+
+
+@transaction.atomic
+def regrouper_par_thematique():
+    """Place les leçons des autres matières sous leur thématique. Renvoie le nombre de leçons placées."""
+    placees = 0
+    for nom in THEMATIQUES:
+        matiere = trouver_matiere_ena(nom)
+        for lecon in Lecon.objects.filter(matiere=matiere, type_lecon='quiz', domaine__isnull=True) if matiere else []:
+            branche = regrouper(nom, lecon.nom)
+            if not branche:
+                continue  # leçon créée à la main : elle reste où elle est
+            domaine = trouver_ou_creer_domaine(matiere, *branche)
+            if not domaine.lecons.filter(nom__iexact=lecon.nom, type_lecon='quiz').exists():
+                lecon.domaine = domaine
+                lecon.save(update_fields=['domaine'])
+                placees += 1
+    return placees
+
+
+def ranger_les_quiz():
+    """(questions de culture générale déplacées, leçons des autres matières placées)"""
+    return ranger_culture_generale(), regrouper_par_thematique()

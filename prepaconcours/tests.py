@@ -13,7 +13,9 @@ from rest_framework.test import APIClient
 
 from .correction import bonne_reponse_ena, choix_ordonnes
 from .generateur.base import cle
-from .rangement import ranger_culture_generale
+from .generateur.production import MATIERES
+from .generateur.thematiques import regrouper
+from .rangement import ranger_culture_generale, ranger_les_quiz
 from .models import Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
@@ -453,9 +455,11 @@ class GenerationTest(TestCase):
         self.assertEqual(plan['nombre_questions'].sum(), 1000)
         rangees = plan[(plan['matiere_nom'] == 'Culture Générale') & (plan['type_lecon'] == 'quiz')]
         self.assertEqual((len(plan) - len(rangees), rangees['nombre_questions'].sum()), (18, 100))
-        self.assertFalse(rangees[['categorie_nom', 'sous_categorie_nom', 'domaine_nom']].isna().any().any())
+        quiz = plan[plan['type_lecon'] == 'quiz']
+        self.assertFalse(quiz[['categorie_nom', 'sous_categorie_nom', 'domaine_nom']].isna().any().any())
+        self.assertFalse(Question.objects.filter(type_source='quiz', lecon__domaine__isnull=True).exists())
         culture = Question.objects.filter(type_source='quiz', matiere__nom='Culture Générale')
-        self.assertEqual((culture.count(), culture.filter(lecon__domaine__isnull=True).count()), (200, 0))
+        self.assertEqual(culture.count(), 200)
 
         textes = [cle(t) for modele in (Question, QuestionExamen) for t in modele.objects.values_list('texte', flat=True)]
         self.assertEqual(len(set(textes)), len(textes))
@@ -550,4 +554,19 @@ class RangementTest(TestCase):
         session.refresh_from_db()
         self.assertIsNone(session.lecon)
         self.assertFalse(Lecon.objects.filter(id=ancienne.id).exists())
+        self.assertEqual(Lecon.objects.filter(id__in=[manuelle.id, evaluation.id], domaine__isnull=True).count(), 2)
+
+    def test_chaque_theme_a_une_thematique(self):
+        for _, matiere, themes in MATIERES[1:]:
+            for theme, _ in themes:
+                self.assertTrue(regrouper(matiere, f'{theme} 1'), f'{matiere} : {theme}')
+
+    def test_regrouper_les_autres_matieres(self):
+        verbale = Matiere.objects.create(nom='Aptitude Verbale', choix_concours='ENA', tour_ena='premier_tour')
+        synonymes = Lecon.objects.create(nom='Synonymes 1', matiere=verbale)
+        manuelle = Lecon.objects.create(nom='Dictée', matiere=verbale)
+        evaluation = Lecon.objects.create(nom='Synonymes 1', matiere=verbale, type_lecon='evaluation')
+        self.assertEqual([ranger_les_quiz(), ranger_les_quiz()], [(0, 1), (0, 0)])
+        synonymes.refresh_from_db()
+        self.assertEqual(synonymes.get_full_path(), 'Aptitude Verbale > Vocabulaire > Synonymes > Exercices > Synonymes 1')
         self.assertEqual(Lecon.objects.filter(id__in=[manuelle.id, evaluation.id], domaine__isnull=True).count(), 2)

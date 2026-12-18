@@ -17,7 +17,7 @@ from .generateur.base import cle
 from .import_complet import MODES_CORRECTION, TYPES_QUESTION, _choix, _entier, _obligatoire, _parmi
 from .models import MATIERES_EXAMEN_NATIONAL, Choix, Matiere, Question, QuestionExamen
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_domaine, trouver_ou_creer_lecon
-from .rangement import ranger_culture_generale
+from .rangement import ranger_les_quiz
 
 MATIERES_EXAMEN = [code for code, _ in MATIERES_EXAMEN_NATIONAL]
 
@@ -206,7 +206,7 @@ def importer_questions(fichier, type_source, creer_matieres=False):
         # Le modèle de « Import Excel » nomme cette colonne autrement
         donnees = donnees.rename(columns={'texte_question': 'texte'})
     if type_source == 'quiz':
-        ranger_culture_generale()  # avant l'import, sinon les questions déjà là seraient ajoutées une seconde fois
+        ranger_les_quiz()  # avant l'import, sinon les questions déjà là seraient ajoutées une seconde fois
     return _importer_lignes(donnees, ('texte', 'type_question', 'matiere_nom'),
                             _ImportQuiz(type_source, creer_matieres))
 

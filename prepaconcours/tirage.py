@@ -113,7 +113,8 @@ def _lecons_avec_nouveautes(user, matiere):
 
 def _nom_complet(lecon):
     """« Histoire (Mali) » : le même nom de leçon sert pour plusieurs pays"""
-    return f'{lecon.nom} ({lecon.domaine.sous_categorie.nom})' if lecon.domaine and lecon.domaine.sous_categorie else lecon.nom
+    groupe = lecon.domaine.sous_categorie.nom if lecon.domaine and lecon.domaine.sous_categorie else ''
+    return lecon.nom if lecon.nom.startswith(groupe) else f'{lecon.nom} ({groupe})'  # pas « Synonymes 1 (Synonymes) »
 
 
 def suite(user, session):

@@ -17,6 +17,7 @@ from openpyxl.utils import get_column_letter
 from . import anglais, culture, numerique, organisation, verbale
 from .base import cle, elider
 from .hierarchie import MATIERE as CULTURE_GENERALE, ranger
+from .thematiques import regrouper
 
 JOURS_PAR_SEMAINE = 7
 QUESTIONS_PAR_LECON = 50
@@ -140,11 +141,15 @@ def produire(date, deja_vus, par_jour=200, jours=JOURS_PAR_SEMAINE, examen=1000,
                 jour_prevu = date + timedelta(days=jour - 1)
                 nouvelles = [_ligne(q, matiere_nom=nom, lecon_nom=nom_lecon, jour=jour, date_generation=date) for q in questions]
                 lignes += nouvelles
-                if type_source == 'quiz' and nom == CULTURE_GENERALE:
+                branche = {}
+                if type_source == 'quiz':
                     for ligne in nouvelles:
                         placer(ligne)
-                    continue
+                    if nom == CULTURE_GENERALE:
+                        continue  # plan établi plus bas : les questions de cette leçon sont parties dans plusieurs autres
+                    branche = {colonne: nouvelles[0][colonne] for colonne in HIERARCHIE[:3]}
                 lecons.append({
+                    **branche,
                     'nom': nom_lecon, 'matiere_nom': nom, 'type_lecon': type_source, 'ordre': 100 + ordre,
                     'description': f'{QUESTIONS_PAR_LECON} questions : {themes[numero][0].lower()}',
                     'nombre_questions': len(questions), 'jour': jour, 'date_prevue': jour_prevu, 'date_generation': date,
@@ -168,8 +173,12 @@ HIERARCHIE = ('categorie_nom', 'sous_categorie_nom', 'domaine_nom', 'lecon_nom')
 
 
 def placer(ligne):
-    """Remplace la leçon d'une question de culture générale par sa place dans la hiérarchie"""
-    ligne.update(zip(HIERARCHIE, ranger(ligne['texte'], ligne['explication'], ligne['lecon_nom'])))
+    """Donne à une question de quiz sa place dans la hiérarchie ; en culture générale, la leçon change aussi"""
+    if ligne['matiere_nom'] == CULTURE_GENERALE:
+        place = ranger(ligne['texte'], ligne['explication'], ligne['lecon_nom'])
+    else:
+        place = regrouper(ligne['matiere_nom'], ligne['lecon_nom'])
+    ligne.update(zip(HIERARCHIE, place))
 
 
 def lecons_de_la_hierarchie(lignes, date):
