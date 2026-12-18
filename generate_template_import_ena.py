@@ -8,10 +8,11 @@ import pandas as pd
 from datetime import datetime
 import os
 
-def generer_template_excel_ena():
+def generer_template_excel_ena(sortie=None):
     """
     Génère un template Excel pour l'import de questions d'examen national ENA
-    avec des exemples réalistes basés sur la structure existante
+    avec des exemples réalistes basés sur la structure existante.
+    `sortie` : chemin ou buffer mémoire (par défaut, un fichier horodaté)
     """
     
     # Données d'exemple pour le template ENA
@@ -235,7 +236,7 @@ def generer_template_excel_ena():
     
     # Générer le nom du fichier avec timestamp
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    nom_fichier = f"template_import_questions_examen_ena_{timestamp}.xlsx"
+    nom_fichier = sortie if sortie is not None else f"template_import_questions_examen_ena_{timestamp}.xlsx"
     
     # Créer le fichier Excel avec formatage
     with pd.ExcelWriter(nom_fichier, engine='openpyxl') as writer:

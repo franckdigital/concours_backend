@@ -26,7 +26,7 @@ from .views import (
     import_questions_evaluation, template_excel_evaluation,
     fix_evaluation_questions, mark_questions_as_evaluation,
     # Debug endpoints
-    check_questions_disponibles, debug_second_tour,
+    check_questions_disponibles,
     # ViewSets pour les abonnements et paiements
     PlanViewSet, AbonnementViewSet, TransactionViewSet, PaiementViewSet,
     cinetpay_webhook, cinetpay_retour,
@@ -148,9 +148,6 @@ urlpatterns = [
     
     # Debug endpoint pour vérifier les questions disponibles
     path('debug/questions-disponibles/', check_questions_disponibles, name='check_questions_disponibles'),
-    
-    # Debug endpoint pour vérifier les données du Second Tour
-    path('debug/second-tour/', debug_second_tour, name='debug_second_tour'),
     
     # Endpoint pour l'assistant IA
     path('ai-chat/', ai_chat, name='ai_chat'),

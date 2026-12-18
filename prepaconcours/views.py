@@ -47,6 +47,7 @@ from .serializers import (
 )
 
 from rest_framework.permissions import AllowAny, IsAdminUser
+from rest_framework.exceptions import PermissionDenied
 import random
 from django.utils import timezone
 
@@ -850,7 +851,21 @@ class SessionQuizViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-class CycleViewSet(viewsets.ModelViewSet):
+class EcritureAdminMixin:
+    """
+    Réserve aux administrateurs la création, la modification et la suppression.
+    Les autres actions gardent les permissions du ViewSet. `actions_admin` permet
+    d'ajouter des actions personnalisées à protéger.
+    """
+    actions_admin = ()
+
+    def get_permissions(self):
+        if self.action in ('create', 'update', 'partial_update', 'destroy', *self.actions_admin):
+            return [permissions.IsAdminUser()]
+        return super().get_permissions()
+
+
+class CycleViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Cycle.objects.all()
     serializer_class = CycleSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -858,9 +873,9 @@ class CycleViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
             return [AllowAny()]
-        return [permissions.IsAuthenticated()]
+        return super().get_permissions()
 
-class MatiereViewSet(viewsets.ModelViewSet):
+class MatiereViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Matiere.objects.all()
     serializer_class = MatiereSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -868,7 +883,7 @@ class MatiereViewSet(viewsets.ModelViewSet):
     def get_permissions(self):
         if self.action in ['list', 'retrieve']:
             return [AllowAny()]
-        return [permissions.IsAuthenticated()]
+        return super().get_permissions()
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -897,12 +912,8 @@ from rest_framework.decorators import action
 class UtilisateurViewSet(viewsets.ModelViewSet):
     queryset = Utilisateur.objects.all()
     serializer_class = UtilisateurSerializer
+    # Données personnelles (email, téléphone, IP) : administrateurs uniquement
     permission_classes = [permissions.IsAdminUser]
-
-    def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
-            return [AllowAny()]
-        return [permissions.IsAdminUser()]
 
     @action(detail=True, methods=['post'], url_path='activer_desactiver')
     def activer_desactiver(self, request, pk=None):
@@ -915,16 +926,11 @@ class UtilisateurViewSet(viewsets.ModelViewSet):
         return Response({'detail': f"Utilisateur {'activé' if user.is_active else 'désactivé'}.", 'is_active': user.is_active})
 
 
-class QuestionViewSet(viewsets.ModelViewSet):
+class QuestionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Question.objects.all().prefetch_related('choix')
     serializer_class = QuestionSerializer
     permission_classes = [permissions.IsAuthenticated]
 
-    def get_permissions(self):
-        if self.action in ['list', 'retrieve']:
-            return [AllowAny()]
-        return [permissions.IsAuthenticated()]
-    
     def get_queryset(self):
         queryset = super().get_queryset()
         type_source = self.request.query_params.get('type_source')
@@ -965,7 +971,7 @@ class QuestionViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR
             )
 
-class ChoixViewSet(viewsets.ModelViewSet):
+class ChoixViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     queryset = Choix.objects.all()
     serializer_class = ChoixSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -1358,6 +1364,27 @@ class ReponseTentativeViewSet(viewsets.ModelViewSet):
     queryset = ReponseTentative.objects.all()
     serializer_class = ReponseTentativeSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def get_queryset(self):
+        qs = super().get_queryset()
+        if self.request.user.is_staff:
+            return qs
+        return qs.filter(tentative__utilisateur=self.request.user)
+
+    def _verifier_tentative(self, serializer):
+        """Interdit d'écrire une réponse dans la tentative d'un autre candidat"""
+        tentative = serializer.validated_data.get('tentative')
+        user = self.request.user
+        if tentative and not user.is_staff and tentative.utilisateur_id != user.id:
+            raise PermissionDenied("Cette tentative ne vous appartient pas.")
+
+    def perform_create(self, serializer):
+        self._verifier_tentative(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._verifier_tentative(serializer)
+        serializer.save()
 
 class CertificatViewSet(viewsets.ModelViewSet):
     queryset = Certificat.objects.all()
@@ -2586,6 +2613,9 @@ from rest_framework.permissions import IsAuthenticated
 
 class ProfileView(APIView):
     permission_classes = [IsAuthenticated]
+    # Seuls champs modifiables par l'utilisateur (jamais is_admin, is_superuser, etc.)
+    CHAMPS_MODIFIABLES = ('nom_complet', 'email', 'telephone')
+
     def get(self, request):
         user = request.user
         # Vérifier si l'utilisateur est actif
@@ -2628,7 +2658,8 @@ class ProfileView(APIView):
     def put(self, request):
         user = request.user
         from .serializers import UtilisateurSerializer
-        serializer = UtilisateurSerializer(user, data=request.data, partial=True)
+        donnees = {c: request.data[c] for c in self.CHAMPS_MODIFIABLES if c in request.data}
+        serializer = UtilisateurSerializer(user, data=donnees, partial=True)
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data)
@@ -2747,7 +2778,7 @@ class RequestIPResetView(APIView):
 
 # --- ViewSets pour la hiérarchie Catégorie > SousCategorie > Domaine ---
 
-class CategorieViewSet(viewsets.ModelViewSet):
+class CategorieViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les catégories (niveau 1 de la hiérarchie)"""
     queryset = Categorie.objects.all()
     serializer_class = CategorieSerializer
@@ -2767,7 +2798,7 @@ class CategorieViewSet(viewsets.ModelViewSet):
         return queryset.order_by('ordre', 'nom')
 
 
-class SousCategorieViewSet(viewsets.ModelViewSet):
+class SousCategorieViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les sous-catégories (niveau 2 de la hiérarchie)"""
     queryset = SousCategorie.objects.all()
     serializer_class = SousCategorieSerializer
@@ -2790,7 +2821,7 @@ class SousCategorieViewSet(viewsets.ModelViewSet):
         return queryset.order_by('ordre', 'nom')
 
 
-class DomaineViewSet(viewsets.ModelViewSet):
+class DomaineViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les domaines (niveau 3 de la hiérarchie)"""
     queryset = Domaine.objects.all()
     serializer_class = DomaineSerializer
@@ -2818,7 +2849,7 @@ class DomaineViewSet(viewsets.ModelViewSet):
         return queryset.order_by('ordre', 'nom')
 
 
-class LeconViewSet(viewsets.ModelViewSet):
+class LeconViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les leçons du premier tour ENA"""
     queryset = Lecon.objects.all()
     serializer_class = LeconSerializer
@@ -2862,7 +2893,7 @@ class ContenuPedagogiqueViewSet(viewsets.ModelViewSet):
             
         return queryset.filter(active=True)
 
-class SessionZoomLiveViewSet(viewsets.ModelViewSet):
+class SessionZoomLiveViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les sessions Zoom live de l'oral ENA"""
     queryset = SessionZoomLive.objects.all()
     serializer_class = SessionZoomLiveSerializer
@@ -2994,8 +3025,9 @@ class ENANavigationViewSet(viewsets.ViewSet):
 
 # === ViewSets pour les questions d'examen national ===
 
-class QuestionExamenViewSet(viewsets.ModelViewSet):
+class QuestionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour la gestion des questions d'examen national ENA"""
+    actions_admin = ('valider_questions',)
     queryset = QuestionExamen.objects.all()
     serializer_class = QuestionExamenSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -3223,7 +3255,7 @@ class EvaluationViewSet(viewsets.ModelViewSet):
             'message': 'Vous pouvez accéder à la Composition Nationale !' if can_access_composition else f'Obtenez 50% aux évaluations (actuel: {round(score_moyen, 1)}%)'
         })
 
-class ExamenNationalViewSet(viewsets.ModelViewSet):
+class ExamenNationalViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les examens nationaux ENA"""
     queryset = ExamenNational.objects.all()
     serializer_class = ExamenNationalSerializer
@@ -3744,7 +3776,7 @@ class ExamenNationalViewSet(viewsets.ModelViewSet):
     
 
 
-class SessionExamenViewSet(viewsets.ModelViewSet):
+class SessionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les sessions d'examen national"""
     queryset = SessionExamen.objects.all()
     serializer_class = SessionExamenSerializer
@@ -4001,84 +4033,21 @@ def template_excel_ena(request):
     Génère et retourne un template Excel pour l'import de questions ENA
     """
     try:
-        import sys
-        import os
-        sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-        
-        try:
-            from generate_template_import_ena import generer_template_excel_ena
-            
-            # Générer le template
-            file_path = generer_template_excel_ena()
-            
-            # Retourner le chemin du fichier généré
-            return Response({
-                'success': True,
-                'message': 'Template Excel ENA généré avec succès',
-                'file_path': file_path,
-                'details': 'Template avec 10 exemples de questions et 3 feuilles (exemples, instructions, matières)'
-            }, status=status.HTTP_200_OK)
-            
-        except ImportError:
-            # Fallback : créer un template simple
-            return _create_simple_template()
-            
+        from generate_template_import_ena import generer_template_excel_ena
+
+        output = io.BytesIO()
+        generer_template_excel_ena(output)
+        response = HttpResponse(
+            output.getvalue(),
+            content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        )
+        response['Content-Disposition'] = 'attachment; filename="template_import_questions_examen_ena.xlsx"'
+        return response
     except Exception as e:
         logger.error(f"Erreur lors de la génération du template: {str(e)}")
         return Response({
             'success': False,
             'error': f'Erreur lors de la génération du template: {str(e)}'
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-def _create_simple_template():
-    """Crée un template Excel simple en fallback"""
-    try:
-        import pandas as pd
-        from datetime import datetime
-        
-        # Données d'exemple pour le template
-        exemple_data = {
-            'texte': [
-                'Quelle est la capitale de la France ?',
-                'Le soleil se lève à l\'ouest.',
-                'Expliquez brièvement le concept de démocratie.'
-            ],
-            'type_question': ['choix_unique', 'vrai_faux', 'texte_court'],
-            'matiere_combinee': ['culture_aptitude', 'culture_aptitude', 'culture_aptitude'],
-            'difficulte': ['facile', 'facile', 'moyen'],
-            'choix_a': ['Paris', 'VRAI', ''],
-            'choix_b': ['Londres', 'FAUX', ''],
-            'choix_c': ['Berlin', '', ''],
-            'choix_d': ['Madrid', '', ''],
-            'choix_e': ['', '', ''],
-            'bonne_reponse': ['A', 'FAUX', ''],
-            'reponse_attendue': ['', '', 'gouvernement du peuple'],
-            'explication': [
-                'Paris est effectivement la capitale de la France.',
-                'Le soleil se lève à l\'est, pas à l\'ouest.',
-                'La démocratie est un système politique où le pouvoir appartient au peuple.'
-            ],
-            'temps_limite_secondes': [120, 60, 180]
-        }
-        
-        df = pd.DataFrame(exemple_data)
-        
-        # Créer le fichier template
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        template_path = f"template_questions_examen_ena_{timestamp}.xlsx"
-        
-        df.to_excel(template_path, index=False)
-        
-        return Response({
-            'success': True,
-            'message': 'Template Excel simple généré avec succès',
-            'file_path': template_path
-        }, status=status.HTTP_200_OK)
-        
-    except Exception as e:
-        return Response({
-            'success': False,
-            'error': f'Erreur lors de la création du template simple: {str(e)}'
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 # === Endpoints pour les statistiques d'examens ===
@@ -4571,7 +4540,7 @@ class SessionCompositionViewSet(viewsets.ModelViewSet):
 
 
 # === ViewSet pour les configurations de composition ===
-class ConfigurationCompositionViewSet(viewsets.ModelViewSet):
+class ConfigurationCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour gérer les configurations des 3 feuilles de composition"""
     from .models import ConfigurationComposition
     from .serializers import ConfigurationCompositionSerializer
@@ -4590,7 +4559,15 @@ class ContenuPedagogiqueViewSet(viewsets.ModelViewSet):
     """ViewSet pour les contenus pédagogiques du second tour ENA"""
     queryset = ContenuPedagogique.objects.all()
     serializer_class = ContenuPedagogiqueSerializer
-    permission_classes = [AllowAny]  # Permettre toutes les actions pour les tests
+    permission_classes = [IsAdminUser]
+
+    def get_permissions(self):
+        # Lecture ouverte (application mobile), écriture réservée aux administrateurs
+        if self.action in ['list', 'retrieve', 'by_matiere']:
+            return [AllowAny()]
+        if self.action in ['submit_answer', 'finish']:
+            return [permissions.IsAuthenticated()]
+        return super().get_permissions()
 
     def get_queryset(self):
         qs = super().get_queryset()
@@ -5128,8 +5105,11 @@ class PlanViewSet(viewsets.ReadOnlyModelViewSet):
         return Plan.objects.filter(est_actif=True).order_by('ordre_affichage')
 
 
-class AbonnementViewSet(viewsets.ModelViewSet):
-    """ViewSet pour gérer les abonnements utilisateur"""
+class AbonnementViewSet(viewsets.ReadOnlyModelViewSet):
+    """
+    Consultation de ses abonnements. Lecture seule : un abonnement n'est créé ou
+    activé que par le paiement (PaiementViewSet, webhook CinetPay).
+    """
     serializer_class = AbonnementSerializer
     permission_classes = [permissions.IsAuthenticated]
     
@@ -5441,42 +5421,53 @@ class PaiementViewSet(viewsets.ViewSet):
             return Response({'detail': f'Erreur: {str(e)}'}, status=500)
     
     def _activer_abonnement(self, transaction, cinetpay_data):
-        """Active l'abonnement après paiement réussi"""
+        """
+        Active l'abonnement après paiement réussi.
+        Un paiement n'active qu'un seul abonnement, même si la vérification et le
+        webhook arrivent plusieurs fois ou en même temps.
+        """
         from datetime import timedelta
+        from django.db import transaction as db_transaction
         
-        plan = transaction.plan
+        with db_transaction.atomic():
+            # Verrouille la ligne : un second appel simultané attend puis voit 'success'
+            transaction = Transaction.objects.select_for_update().get(pk=transaction.pk)
+            if transaction.statut == 'success':
+                logger.info(f"[ABONNEMENT] Transaction déjà activée: {transaction.transaction_id}")
+                return
+            plan = transaction.plan
         
-        # Calculer la date de fin selon la durée du plan
-        if plan.duree == '24h':
-            date_fin = timezone.now() + timedelta(hours=24)
-        elif plan.duree == '7_jours':
-            date_fin = timezone.now() + timedelta(days=7)
-        elif plan.duree == '1_mois':
-            date_fin = timezone.now() + timedelta(days=30)
-        elif plan.duree == '12_mois':
-            date_fin = timezone.now() + timedelta(days=365)
-        else:
-            date_fin = timezone.now() + timedelta(days=30)
+            # Calculer la date de fin selon la durée du plan
+            if plan.duree == '24h':
+                date_fin = timezone.now() + timedelta(hours=24)
+            elif plan.duree == '7_jours':
+                date_fin = timezone.now() + timedelta(days=7)
+            elif plan.duree == '1_mois':
+                date_fin = timezone.now() + timedelta(days=30)
+            elif plan.duree == '12_mois':
+                date_fin = timezone.now() + timedelta(days=365)
+            else:
+                date_fin = timezone.now() + timedelta(days=30)
         
-        # Créer l'abonnement
-        abonnement = Abonnement.objects.create(
-            utilisateur=transaction.utilisateur,
-            plan=plan,
-            date_fin=date_fin,
-            statut='actif',
-            transaction_id=transaction.transaction_id
-        )
+            # Créer l'abonnement
+            abonnement = Abonnement.objects.create(
+                utilisateur=transaction.utilisateur,
+                plan=plan,
+                date_fin=date_fin,
+                statut='actif',
+                transaction_id=transaction.transaction_id
+            )
         
-        # Mettre à jour la transaction
-        transaction.abonnement = abonnement
-        transaction.statut = 'success'
-        transaction.date_paiement = timezone.now()
-        transaction.methode_paiement = cinetpay_data.get('payment_method', '')
-        transaction.cinetpay_transaction_id = cinetpay_data.get('cpm_trans_id', '')
-        transaction.cinetpay_response = cinetpay_data
-        transaction.save()
+            # Mettre à jour la transaction
+            transaction.abonnement = abonnement
+            transaction.statut = 'success'
+            transaction.date_paiement = timezone.now()
+            transaction.methode_paiement = cinetpay_data.get('payment_method', '')
+            transaction.cinetpay_transaction_id = cinetpay_data.get('cpm_trans_id', '')
+            transaction.cinetpay_response = cinetpay_data
+            transaction.save()
         
-        logger.info(f"[ABONNEMENT] Activé pour {transaction.utilisateur.email} - Plan: {plan.nom}")
+            logger.info(f"[ABONNEMENT] Activé pour {transaction.utilisateur.email} - Plan: {plan.nom}")
 
 
 @api_view(['POST'])
@@ -6054,49 +6045,6 @@ def mark_questions_as_evaluation(request):
         }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
 
-@api_view(['GET'])
-@permission_classes([AllowAny])
-def debug_second_tour(request):
-    """
-    Endpoint de debug pour vérifier les données du Second Tour ENA.
-    Retourne les cycles, matières et contenus pédagogiques.
-    """
-    try:
-        # Récupérer tous les cycles
-        cycles = list(Cycle.objects.all().values('id', 'nom'))
-        
-        # Récupérer les matières du second tour ENA
-        matieres_second_tour = list(Matiere.objects.filter(
-            choix_concours='ENA',
-            tour_ena='second_tour'
-        ).values('id', 'nom', 'cycle_id', 'cycle__nom', 'tour_ena'))
-        
-        # Récupérer tous les contenus pédagogiques
-        contenus = list(ContenuPedagogique.objects.all().values(
-            'id', 'titre', 'matiere_id', 'matiere__nom', 'matiere__cycle_id',
-            'matiere__cycle__nom', 'type_contenu', 'fichier_pdf', 'youtube_video_id', 'active'
-        ))
-        
-        return Response({
-            'success': True,
-            'cycles': cycles,
-            'matieres_second_tour': matieres_second_tour,
-            'contenus_pedagogiques': contenus,
-            'stats': {
-                'total_cycles': len(cycles),
-                'total_matieres_second_tour': len(matieres_second_tour),
-                'total_contenus': len(contenus),
-                'contenus_actifs': len([c for c in contenus if c['active']])
-            }
-        })
-    except Exception as e:
-        logger.error(f'Erreur debug_second_tour: {e}')
-        return Response({
-            'success': False,
-            'error': str(e)
-        }, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-
-
 # ============================================================================
 # FONCTION PUBLIQUE - ViewSets
 # ============================================================================
@@ -6115,7 +6063,7 @@ from .serializers import (
 )
 
 
-class ConcoursFPViewSet(viewsets.ModelViewSet):
+class ConcoursFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Concours Fonction Publique"""
     queryset = ConcoursFP.objects.filter(active=True)
     serializer_class = ConcoursFPSerializer
@@ -6140,7 +6088,7 @@ class ConcoursFPViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
-class MatiereFPViewSet(viewsets.ModelViewSet):
+class MatiereFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Matières Fonction Publique"""
     queryset = MatiereFP.objects.all()
     serializer_class = MatiereFPSerializer
@@ -6161,7 +6109,7 @@ class MatiereFPViewSet(viewsets.ModelViewSet):
         return MatiereFPSerializer
 
 
-class CategorieFPViewSet(viewsets.ModelViewSet):
+class CategorieFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Catégories Fonction Publique"""
     queryset = CategorieFP.objects.all()
     serializer_class = CategorieFPSerializer
@@ -6182,7 +6130,7 @@ class CategorieFPViewSet(viewsets.ModelViewSet):
         return CategorieFPSerializer
 
 
-class SousCategorieFPViewSet(viewsets.ModelViewSet):
+class SousCategorieFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Sous-Catégories Fonction Publique"""
     queryset = SousCategorieFP.objects.all()
     serializer_class = SousCategorieFPSerializer
@@ -6203,7 +6151,7 @@ class SousCategorieFPViewSet(viewsets.ModelViewSet):
         return SousCategorieFPSerializer
 
 
-class DomaineFPViewSet(viewsets.ModelViewSet):
+class DomaineFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Domaines Fonction Publique"""
     queryset = DomaineFP.objects.all()
     serializer_class = DomaineFPSerializer
@@ -6224,7 +6172,7 @@ class DomaineFPViewSet(viewsets.ModelViewSet):
         return DomaineFPSerializer
 
 
-class LeconFPViewSet(viewsets.ModelViewSet):
+class LeconFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Leçons Fonction Publique"""
     queryset = LeconFP.objects.all()
     serializer_class = LeconFPSerializer
@@ -6276,7 +6224,7 @@ class LeconFPViewSet(viewsets.ModelViewSet):
         })
 
 
-class QuestionFPViewSet(viewsets.ModelViewSet):
+class QuestionFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les Questions Fonction Publique"""
     queryset = QuestionFP.objects.all()
     serializer_class = QuestionFPSerializer
@@ -6371,7 +6319,7 @@ class SessionQuizFPViewSet(viewsets.ModelViewSet):
 
 # ==================== COURS FONCTION PUBLIQUE (PDF/VIDEO) ====================
 
-class MatiereCoursFPViewSet(viewsets.ModelViewSet):
+class MatiereCoursFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les matières de cours Fonction Publique"""
     queryset = MatiereCoursFP.objects.all()
     serializer_class = MatiereCoursFPSerializer
@@ -6397,7 +6345,7 @@ class MatiereCoursFPViewSet(viewsets.ModelViewSet):
         return Response(serializer.data)
 
 
-class LeconCoursFPViewSet(viewsets.ModelViewSet):
+class LeconCoursFPViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     """ViewSet pour les leçons de cours Fonction Publique"""
     queryset = LeconCoursFP.objects.all()
     serializer_class = LeconCoursFPSerializer
