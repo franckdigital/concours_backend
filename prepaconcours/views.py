@@ -1243,6 +1243,41 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
         serializer = self.get_serializer(imports, many=True)
         return Response(serializer.data)
 
+    def _importer_complet(self, request, fichier):
+        from .import_complet import ErreurImport, importer_classeur
+
+        try:
+            bilan = importer_classeur(fichier)
+        except ErreurImport as e:
+            return Response(
+                {
+                    'detail': f"Rien n'a été importé, {len(e.erreurs)} erreur(s) : " + ' | '.join(e.erreurs[:5]),
+                    'errors': e.erreurs,
+                },
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            logger.exception("Import complet : classeur illisible")
+            return Response(
+                {'detail': f'Impossible de lire le fichier Excel : {e}'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        crees = sum(feuille['crees'] for feuille in bilan.values())
+        ImportExcel.objects.create(
+            utilisateur=request.user,
+            fichier_nom=fichier.name,
+            import_type='complet',
+            nombre_elements_importes=crees,
+            status='completed',
+            details=bilan,
+        )
+        return Response({
+            'detail': f'Import réussi : {crees} éléments créés',
+            'nombre_elements_importes': crees,
+            'bilan': bilan,
+        })
+
     @transaction.atomic
     def create(self, request, *args, **kwargs):
         import sys
@@ -1276,6 +1311,10 @@ class ImportExcelViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST
             )
             
+        # Classeur à plusieurs feuilles : cycles, matières, leçons, quiz, évaluations
+        if request.data.get('import_type') == 'complet':
+            return self._importer_complet(request, file)
+
         print("[IMPORTS CREATE] Début lecture du fichier Excel", file=sys.stderr)
         # Lire le fichier Excel avec le moteur openpyxl spécifié explicitement
         try:
