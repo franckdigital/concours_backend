@@ -250,6 +250,29 @@ class EcritureAdminMixin:
         return super().get_permissions()
 
 
+def sessions_evaluation(user):
+    """
+    Sessions d'évaluation ENA de l'utilisateur (créées par evaluation/matiere/create/).
+    Elles sont enregistrées comme des SessionQuiz et se reconnaissent à leurs
+    questions, toutes de type_source 'evaluation'.
+    """
+    questions = Question.objects.filter(sessions=models.OuterRef('pk'))
+    return SessionQuiz.objects.filter(utilisateur=user, choix_concours='ENA').filter(
+        models.Exists(questions.filter(type_source='evaluation')),
+        ~models.Exists(questions.exclude(type_source='evaluation')),
+    )
+
+
+def scores_evaluation(user):
+    """Scores (en %) des évaluations ENA terminées de l'utilisateur"""
+    return [float(score) for score in Tentative.objects.filter(
+        utilisateur=user,
+        session__in=sessions_evaluation(user),
+        terminee=True,
+        score__isnull=False,
+    ).values_list('score', flat=True)]
+
+
 class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     # Le candidat crée une session puis passe par submit_answer/finish
     actions_ecriture = ('update', 'partial_update', 'destroy')
@@ -990,6 +1013,7 @@ from reportlab.pdfgen import canvas
 
 class TentativeViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     actions_ecriture = ('destroy',)
+    actions_admin = ('stats_par_cycle',)  # noms, e-mails et scores de tous les candidats
     queryset = Tentative.objects.all()
     serializer_class = TentativeSerializer
     permission_classes = [permissions.IsAuthenticated]
@@ -3236,10 +3260,10 @@ class EvaluationViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         """Retourne les statistiques d'évaluation de l'utilisateur (score moyen)"""
         user = request.user
         
-        # Récupérer toutes les évaluations terminées de l'utilisateur
-        evaluations = Evaluation.objects.filter(utilisateur=user, terminee=True)
+        # Scores des évaluations terminées de l'utilisateur
+        scores = scores_evaluation(user)
         
-        if not evaluations.exists():
+        if not scores:
             return Response({
                 'score_moyen': 0,
                 'averageScore': 0,
@@ -3249,15 +3273,14 @@ class EvaluationViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
             })
         
         # Calculer le score moyen des évaluations
-        scores = [float(e.score) for e in evaluations if e.score is not None]
-        score_moyen = sum(scores) / len(scores) if scores else 0
+        score_moyen = sum(scores) / len(scores)
         
         can_access_composition = score_moyen >= 50
         
         return Response({
             'score_moyen': round(score_moyen, 1),
             'averageScore': round(score_moyen, 1),
-            'total_evaluations': evaluations.count(),
+            'total_evaluations': len(scores),
             'can_access_composition': can_access_composition,
             'message': 'Vous pouvez accéder à la Composition Nationale !' if can_access_composition else f'Obtenez 50% aux évaluations (actuel: {round(score_moyen, 1)}%)'
         })
@@ -3280,9 +3303,9 @@ class ExamenNationalViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         user = request.user
         
         # Vérifier si l'utilisateur a passé au moins une évaluation
-        evaluations = Evaluation.objects.filter(utilisateur=user, terminee=True)
+        scores = scores_evaluation(user)
         
-        if not evaluations.exists():
+        if not scores:
             return Response({
                 'can_access': False,
                 'score_evaluation': 0,
@@ -3290,8 +3313,7 @@ class ExamenNationalViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
             })
         
         # Calculer le score moyen des évaluations
-        scores = evaluations.values_list('score', flat=True)
-        score_moyen = sum(scores) / len(scores) if scores else 0
+        score_moyen = sum(scores) / len(scores)
         
         can_access = score_moyen >= 50
         
@@ -3809,19 +3831,15 @@ class SessionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         user = request.user
         
         # Vérifier si l'utilisateur peut accéder aux examens nationaux
-        evaluations = Evaluation.objects.filter(
-            utilisateur=user,
-            terminee=True
-        )
+        scores = scores_evaluation(user)
         
-        if not evaluations.exists():
+        if not scores:
             return Response(
                 {'error': 'Vous devez d\'abord passer une évaluation.'},
                 status=status.HTTP_403_FORBIDDEN
             )
         
-        best_score = max(eval.score for eval in evaluations if eval.score is not None)
-        if best_score < 50:
+        if max(scores) < 50:
             return Response(
                 {'error': 'Vous devez obtenir au moins 50% à l\'évaluation.'},
                 status=status.HTTP_403_FORBIDDEN
@@ -4067,21 +4085,14 @@ def exam_stats(request):
     
     try:
         # Statistiques d'évaluations
-        evaluations = Evaluation.objects.filter(utilisateur=user)
-        evaluations_terminees = evaluations.filter(terminee=True)
+        scores_eval = scores_evaluation(user)
         
         eval_stats = {
-            'total': evaluations.count(),
-            'terminees': evaluations_terminees.count(),
-            'score_moyen': 0,
-            'meilleur_score': 0
+            'total': sessions_evaluation(user).count(),
+            'terminees': len(scores_eval),
+            'score_moyen': round(sum(scores_eval) / len(scores_eval), 1) if scores_eval else 0,
+            'meilleur_score': round(max(scores_eval), 1) if scores_eval else 0
         }
-        
-        if evaluations_terminees.exists():
-            scores_eval = [e.score for e in evaluations_terminees if e.score is not None]
-            if scores_eval:
-                eval_stats['score_moyen'] = round(sum(scores_eval) / len(scores_eval), 1)
-                eval_stats['meilleur_score'] = round(max(scores_eval), 1)
         
         # Statistiques d'examens nationaux
         examens = ExamenNational.objects.filter(utilisateur=user)
