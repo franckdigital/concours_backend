@@ -49,16 +49,11 @@ class Matiere(models.Model):
     
     def clean(self):
         from django.core.exceptions import ValidationError
-        # Validation : le cycle est obligatoire seulement pour second_tour ENA
+        # Validation : le cycle est obligatoire seulement pour second_tour ENA.
+        # Au premier tour et à l'oral il est facultatif : sans cycle, la matière est commune à tous.
         # Pour Fonction Publique, le cycle n'est pas requis
         if self.choix_concours == 'ENA' and self.tour_ena == 'second_tour' and not self.cycle:
             raise ValidationError("Le cycle est obligatoire pour le second tour ENA")
-        # Pour le premier tour ENA, le cycle doit être null
-        if self.choix_concours == 'ENA' and self.tour_ena == 'premier_tour' and self.cycle:
-            raise ValidationError("Le cycle ne doit pas être défini pour le premier tour ENA")
-        # Pour l'oral ENA, pas de cycle non plus
-        if self.choix_concours == 'ENA' and self.tour_ena == 'oral' and self.cycle:
-            raise ValidationError("Le cycle ne doit pas être défini pour l'oral ENA")
         # Pour l'examen national, la matière combinée est obligatoire
         if self.choix_concours == 'examen_national' and not self.matiere_examen_national:
             raise ValidationError("La matière combinée est obligatoire pour l'examen national")
@@ -310,8 +305,6 @@ class SessionZoomLive(models.Model):
         # Validation : les sessions Zoom ne peuvent être créées que pour les matières de l'oral ENA
         if self.matiere.choix_concours != 'ENA' or self.matiere.tour_ena != 'oral':
             raise ValidationError("Les sessions Zoom ne peuvent être créées que pour les matières de l'oral ENA")
-        if self.matiere.cycle:
-            raise ValidationError("La matière ne doit pas avoir de cycle pour l'oral ENA")
     
     class Meta:
         ordering = ['date_session']

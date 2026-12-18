@@ -94,6 +94,28 @@ class ImportCompletTest(TestCase):
         self.assertIn('Quiz, ligne 5', reponse.data['detail'])
         self.assertEqual(Cycle.objects.count() + Matiere.objects.count() + Question.objects.count(), 0)
 
+    def test_cycle_modifiable_au_premier_tour(self):
+        self.importer(SEED.read_bytes())
+        matiere = Matiere.objects.get(nom='Aptitude verbale')
+        cycle = Cycle.objects.get(nom='Cycle Moyen Supérieur')
+        donnees = {'nom': matiere.nom, 'choix_concours': 'ENA', 'tour_ena': 'premier_tour',
+                   'matiere_examen_national': None}
+        for valeur in (cycle.id, None):
+            reponse = self.client.put(f'/api/matieres/{matiere.id}/', {**donnees, 'cycle': valeur}, format='json')
+            self.assertEqual((reponse.status_code, reponse.data['cycle']), (200, valeur))
+            matiere.refresh_from_db()
+            matiere.full_clean()
+
+    def test_cycle_transmis_au_mobile(self):
+        self.importer(SEED.read_bytes())
+        cycle = Cycle.objects.get(nom='Cycle Moyen')
+        Matiere.objects.filter(nom='Aptitude verbale').update(cycle=cycle)
+        attendu = {'Aptitude verbale': cycle.id, 'Culture Générale': None, 'Logique Numérique': None}
+        quiz = self.client.get('/api/ena-navigation/matieres_par_tour/?tour=premier_tour').data
+        self.assertEqual({m['nom']: m['cycle'] for m in quiz}, attendu)
+        evaluations = self.client.get('/api/evaluation/matieres/with-stats/').data['data']
+        self.assertEqual({m['nom']: m['cycle'] for m in evaluations if m['available_questions']}, attendu)
+
     def test_fichier_illisible(self):
         self.assertEqual(self.importer(b'pas un classeur').status_code, 400)
 

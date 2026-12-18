@@ -174,6 +174,7 @@ def matieres_with_evaluation_stats(request):
                 matiere_data = {
                     'id': matiere.id,
                     'nom': matiere.nom,
+                    'cycle': matiere.cycle_id,
                     'description': getattr(matiere, 'description', ''),
                     'available_questions': stats['available_questions_count'],
                     'can_start_evaluation': stats['can_start_matiere_evaluation'],
