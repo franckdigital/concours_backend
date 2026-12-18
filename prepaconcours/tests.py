@@ -2,12 +2,14 @@ from datetime import date, timedelta
 from io import BytesIO, StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import pandas as pd
 from django.conf import settings
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -16,7 +18,7 @@ from .generateur.base import cle
 from .generateur.production import MATIERES
 from .generateur.thematiques import regrouper
 from .rangement import ranger_culture_generale, ranger_les_quiz
-from .models import Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
+from .models import Abonnement, Plan, Transaction, Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
 
@@ -418,6 +420,8 @@ class TirageTest(TestCase):
         self.assertEqual((refus.status_code, refus.data['code'], refus.data['success']), (429, 'limite_atteinte', False))
 
     def test_composition_sans_reprise(self):
+        plan = Plan.objects.create(code='basique', nom='Basique', prix=2000, duree='1_mois')
+        Abonnement.objects.create(utilisateur=self.candidat, plan=plan, statut='actif', date_fin=timezone.now() + timedelta(days=30))
         ConfigurationComposition.objects.update_or_create(
             matiere_combinee='anglais', defaults={'nombre_questions': 20, 'nom_affichage': 'Anglais'})
         for i in range(50):
@@ -661,3 +665,121 @@ class ConnexionTest(TestCase):
         admin = Utilisateur.objects.create_superuser('admin@test.ci', 'x', nom_complet='Admin')
         self.client.force_authenticate(admin)
         self.assertNotContains(self.client.get('/api/utilisateurs/'), 'code_pin')
+
+
+@override_settings(CINETPAY_API_KEY='sk_test_x', CINETPAY_API_PASSWORD='secret')
+class PaiementTest(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = Utilisateur.objects.create_user('awa@test.ci', '0712345678', 'x', nom_complet='Awa Kone')
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.plan = Plan.objects.create(code='basique', nom='Plan Basique', prix=2000, duree='1_mois')
+        self.statut = 'PENDING'
+        self.envoye = []
+        faux = patch('prepaconcours.cinetpay.requests.request', side_effect=self.repondre)
+        faux.start()
+        self.addCleanup(faux.stop)
+
+    def repondre(self, methode, url, json=None, headers=None, timeout=None):
+        self.envoye.append((methode, url, json))
+        if url.endswith('/oauth/login'):
+            contenu = {'code': 200, 'access_token': 'jeton', 'expires_in': 300}
+        elif methode == 'POST':
+            contenu = {'code': 200, 'payment_url': 'https://pay.test/' + 'a' * 300}
+        else:
+            contenu = {'code': 200, 'status': self.statut}
+        return type('Reponse', (), {'status_code': 200, 'json': lambda _: contenu})()
+
+    def initier(self):
+        return self.client.post('/api/paiement/initier/', {'plan_id': self.plan.id}, format='json')
+
+    def test_paiement_puis_activation_unique(self):
+        reponse = self.initier()
+        self.assertEqual(reponse.status_code, 200, reponse.data)
+        reference = reponse.data['transaction_id']
+        demande = self.envoye[-1][2]
+        self.assertEqual((demande['amount'], demande['client_phone_number']), (2000, '+2250712345678'))
+        self.assertTrue(self.envoye[-1][1].startswith('https://api.cinetpay.net/'))
+        verifier = lambda: self.client.post('/api/paiement/verifier/', {'transaction_id': reference}, format='json').data
+        # Un webhook qui se dit payé ne suffit pas : CinetPay répond encore « en attente »
+        webhook = lambda: APIClient().post(
+            '/api/paiement/webhook/', {'merchant_transaction_id': reference, 'status': 'SUCCESS'}, format='json')
+        self.assertEqual(webhook().status_code, 200)
+        self.assertEqual(verifier()['statut'], 'pending')
+        self.assertFalse(Abonnement.objects.exists())
+        self.statut = 'SUCCESS'
+        self.assertEqual(webhook().status_code, 200)
+        self.assertEqual(verifier()['statut'], 'success')
+        self.assertEqual(Abonnement.objects.get().plan, self.plan)
+
+    def test_paiement_refuse(self):
+        reference = self.initier().data['transaction_id']
+        self.statut = 'FAILED'
+        reponse = self.client.post('/api/paiement/verifier/', {'transaction_id': reference}, format='json')
+        self.assertEqual(reponse.data['statut'], 'failed')
+        self.assertEqual(Transaction.objects.get().statut, 'failed')
+        self.assertFalse(Abonnement.objects.exists())
+
+    def test_erreurs_lisibles(self):
+        with override_settings(CINETPAY_API_PASSWORD=''):
+            self.assertIn('pas encore disponible', self.initier().data['detail'])
+        Utilisateur.objects.update(telephone='')
+        self.user.refresh_from_db()
+        self.assertIn('Paramètres', self.initier().data['detail'])
+        self.assertEqual(Transaction.objects.filter(statut='failed').count(), 2)
+
+    def test_adresses_appelees_par_cinetpay(self):
+        anonyme = APIClient()
+        self.assertEqual(anonyme.get('/api/paiement/webhook/').status_code, 200)
+        self.assertEqual(anonyme.post('/api/paiement/webhook/', {'merchant_transaction_id': 'X'}, format='json').status_code, 404)
+        self.assertContains(anonyme.get('/api/paiement/retour/?transaction_id=X'), 'Fermez cette page')
+
+
+class PlansTest(TestCase):
+    def setUp(self):
+        call_command('init_plans', stdout=StringIO())
+        self.admin, self.candidat = APIClient(), APIClient()
+        self.admin.force_authenticate(Utilisateur.objects.create_superuser('admin@test.ci', 'x', nom_complet='Admin'))
+        self.user = Utilisateur.objects.create_user('awa@test.ci', '0712345678', 'x', nom_complet='Awa Kone')
+        self.candidat.force_authenticate(self.user)
+
+    def modifier(self, code_plan, client=None, **champs):
+        plan = Plan.objects.get(code=code_plan)
+        return (client or self.admin).patch(f'/api/plans/{plan.id}/', champs, format='json')
+
+    def test_plan_gratuit(self):
+        plan = Plan.objects.get(code='test')
+        self.assertEqual((plan.duree, plan.examens_inclus, plan.support_email), ('7_jours', False, False))
+
+    def test_modification_par_l_admin(self):
+        self.assertEqual(self.modifier('basique', prix=3000, nom='Essentiel', code='autre').status_code, 200)
+        plan = Plan.objects.get(code='basique')
+        self.assertEqual((plan.prix, plan.nom), (3000, 'Essentiel'))
+        call_command('init_plans', stdout=StringIO())
+        self.assertEqual(Plan.objects.get(code='basique').prix, 3000)
+        for prix in (0, 50, 2001, -5, ''):
+            self.assertEqual(self.modifier('basique', prix=prix).status_code, 400, prix)
+        for intrus, statut in ((self.candidat, 403), (APIClient(), 401)):
+            self.assertEqual(self.modifier('basique', intrus, prix=100).status_code, statut)
+        self.assertEqual(self.admin.delete(f'/api/plans/{plan.id}/').status_code, 405)
+
+    def test_plan_masque(self):
+        self.modifier('annuel', est_actif=False)
+        codes = lambda client, url='/api/plans/': [p['code'] for p in client.get(url).data]
+        self.assertNotIn('annuel', codes(APIClient()))
+        self.assertNotIn('annuel', codes(self.candidat, '/api/plans/?tous=1'))
+        self.assertIn('annuel', codes(self.admin, '/api/plans/?tous=1'))
+        self.assertEqual(self.modifier('annuel', est_actif=True).status_code, 200)
+
+    def test_examens_reserves_aux_plans_payants(self):
+        composer = lambda: self.candidat.post('/api/sessions_composition/', {'matiere_combinee': 'anglais'}, format='json')
+        self.assertEqual(composer().status_code, 403)
+        for code, statut in (('test', 403), ('basique', 201), ('premium', 201)):
+            Abonnement.objects.all().delete()
+            Abonnement.objects.create(utilisateur=self.user, plan=Plan.objects.get(code=code), statut='actif',
+                                      date_fin=timezone.now() + timedelta(days=7))
+            self.assertEqual(composer().status_code, statut, code)
+        Abonnement.objects.update(plan=Plan.objects.get(code='test'))
+        self.assertEqual(self.candidat.post('/api/examens-nationaux/creer_session_examen/').status_code, 403)
+        self.assertIn('plan payant', composer().data['detail'])

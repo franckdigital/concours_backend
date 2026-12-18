@@ -774,12 +774,18 @@ class ConfigurationCompositionSerializer(serializers.ModelSerializer):
 class PlanSerializer(serializers.ModelSerializer):
     """Serializer pour les plans d'abonnement"""
     duree_display = serializers.CharField(source='get_duree_display', read_only=True)
+    examens_inclus = serializers.BooleanField(read_only=True)
     
     class Meta:
         model = Plan
+        read_only_fields = ['code']  # utilisé par l'application et le serveur
+        extra_kwargs = {
+            'questions_par_jour': {'min_value': 0},
+            'examens_blancs_par_mois': {'min_value': 0},
+        }
         fields = [
             'id', 'code', 'nom', 'description', 'prix', 'duree', 'duree_display',
-            'questions_par_jour', 'examens_blancs_par_mois',
+            'questions_par_jour', 'examens_blancs_par_mois', 'examens_inclus',
             'acces_ena', 'acces_fonction_publique', 'acces_tous_concours',
             'mode_classique', 'mode_chronometre',
             'statistiques_basiques', 'statistiques_avancees',
@@ -787,6 +793,15 @@ class PlanSerializer(serializers.ModelSerializer):
             'export_pdf', 'acces_second_tour_ena', 'preparation_orale',
             'est_actif', 'est_populaire', 'ordre_affichage'
         ]
+
+    def validate_prix(self, prix):
+        if prix == 0:
+            # Seul l'essai est limité à une activation par candidat
+            if self.instance and self.instance.code != 'test':
+                raise serializers.ValidationError('Seul le plan Test peut être gratuit.')
+        elif prix < 100 or prix % 5:
+            raise serializers.ValidationError('CinetPay demande un montant de 100 FCFA minimum, multiple de 5.')
+        return prix
 
 
 class AbonnementSerializer(serializers.ModelSerializer):

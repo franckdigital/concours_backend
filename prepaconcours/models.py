@@ -1145,6 +1145,11 @@ class Plan(models.Model):
     
     def __str__(self):
         return f"{self.nom} - {self.prix} FCFA"
+    
+    @property
+    def examens_inclus(self):
+        """0 examen par mois : illimité pour un plan payant, aucun pour un plan gratuit"""
+        return self.prix > 0 or self.examens_blancs_par_mois > 0
 
 
 STATUT_ABONNEMENT_CHOICES = [
@@ -1209,7 +1214,7 @@ class Transaction(models.Model):
     transaction_id = models.CharField(max_length=100, unique=True, help_text="ID unique de la transaction")
     cinetpay_transaction_id = models.CharField(max_length=100, blank=True, null=True, help_text="ID CinetPay")
     payment_token = models.CharField(max_length=255, blank=True, null=True)
-    payment_url = models.URLField(blank=True, null=True)
+    payment_url = models.URLField(max_length=500, blank=True, null=True)
     
     # Montant et statut
     montant = models.IntegerField(help_text="Montant en FCFA")

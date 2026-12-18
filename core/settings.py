@@ -259,18 +259,15 @@ CORS_EXPOSE_HEADERS = [
 # OpenAI
 OPENAI_API_KEY = os.environ.get('OPENAI_API_KEY', '')
 
-# CinetPay
-CINETPAY_API_KEY = env_requise('CINETPAY_API_KEY')
-CINETPAY_SITE_ID = env_requise('CINETPAY_SITE_ID')
-CINETPAY_SECRET_KEY = env_requise('CINETPAY_SECRET_KEY')
-
 # URL de base de l'application
-APP_BASE_URL = os.environ.get('APP_BASE_URL', 'https://api-concours.numerix.digital')
+APP_BASE_URL = os.environ.get('APP_BASE_URL', 'https://api-concours.numerix.digital').rstrip('/')
 
-# URLs de callback CinetPay
-CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/payments/cinetpay/return'
-CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/payments/cinetpay/notify'
-CINETPAY_CANCEL_URL = f'{APP_BASE_URL}/api/payments/cinetpay/cancel'
+# CinetPay (API v1, voir prepaconcours/cinetpay.py) : clé sk_test_ = paiements fictifs, sk_live_ = réels.
+# Sans mot de passe, le serveur démarre mais les paiements sont refusés.
+CINETPAY_API_KEY = env_requise('CINETPAY_API_KEY')
+CINETPAY_API_PASSWORD = os.environ.get('CINETPAY_API_PASSWORD', '')
+CINETPAY_RETURN_URL = f'{APP_BASE_URL}/api/paiement/retour/'
+CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/paiement/webhook/'
 
 # Email (SMTP Gmail)
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'

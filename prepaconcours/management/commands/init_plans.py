@@ -3,18 +3,22 @@ from prepaconcours.models import Plan
 
 
 class Command(BaseCommand):
-    help = 'Initialise les 4 plans d\'abonnement par défaut'
+    help = "Crée les plans d'abonnement manquants, sans toucher à ceux réglés dans l'administration"
+
+    def add_arguments(self, parser):
+        parser.add_argument('--reinitialiser', action='store_true',
+                            help="Remet aussi les plans existants à leurs valeurs d'origine (prix compris)")
 
     def handle(self, *args, **options):
         plans_data = [
             {
                 'code': 'test',
                 'nom': 'Plan Test Gratuit',
-                'description': 'Essayez gratuitement pendant 7 jours avec les avantages du plan basique',
+                'description': 'Essayez gratuitement les quiz ENA et Fonction Publique pendant 7 jours. Examens blancs et support réservés aux plans payants.',
                 'prix': 0,
                 'duree': '7_jours',
                 'questions_par_jour': 200,  # Même quota que basique
-                'examens_blancs_par_mois': 2,  # Même que basique
+                'examens_blancs_par_mois': 0,  # Pour le plan test, 0 = aucun (et non illimité)
                 'acces_ena': True,  # Accès ENA
                 'acces_fonction_publique': True,  # Accès FP comme basique
                 'acces_tous_concours': False,  # Pas tous concours
@@ -23,7 +27,7 @@ class Command(BaseCommand):
                 'statistiques_basiques': True,  # Statistiques basiques comme basique
                 'statistiques_avancees': False,  # Pas de statistiques avancées
                 'corrections_detaillees': False,  # Pas de corrections détaillées
-                'support_email': True,  # Support email comme basique
+                'support_email': False,  # Support réservé aux plans payants
                 'support_prioritaire': False,
                 'support_vip': False,
                 'export_pdf': False,
@@ -117,14 +121,12 @@ class Command(BaseCommand):
         updated_count = 0
 
         for plan_data in plans_data:
-            plan, created = Plan.objects.update_or_create(
-                code=plan_data['code'],
-                defaults=plan_data
-            )
+            enregistrer = Plan.objects.update_or_create if options['reinitialiser'] else Plan.objects.get_or_create
+            plan, created = enregistrer(code=plan_data['code'], defaults=plan_data)
             if created:
                 created_count += 1
                 self.stdout.write(self.style.SUCCESS(f'[OK] Plan cree: {plan.nom}'))
-            else:
+            elif options['reinitialiser']:
                 updated_count += 1
                 self.stdout.write(self.style.WARNING(f'[MAJ] Plan mis a jour: {plan.nom}'))
 

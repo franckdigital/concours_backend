@@ -256,6 +256,20 @@ class EcritureAdminMixin:
         return super().get_permissions()
 
 
+class ExamenNonInclus(PermissionDenied):
+    default_detail = "Les examens ne sont pas inclus dans votre formule. Choisissez un plan payant pour y accéder."
+    default_code = 'abonnement_insuffisant'
+
+
+def verifier_acces_examens(utilisateur):
+    """Examens et compositions : réservés aux abonnements qui les incluent (donc pas à l'essai gratuit)"""
+    if utilisateur.is_staff:
+        return
+    abonnement = Abonnement.get_abonnement_actif(utilisateur)
+    if not abonnement or not abonnement.plan.examens_inclus:
+        raise ExamenNonInclus()
+
+
 class SuppressionMultipleMixin:
     """Ajoute POST .../supprimer/ {"ids": [...]} : tout est supprimé, ou rien"""
 
@@ -3277,6 +3291,7 @@ class ExamenNationalViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     def creer_session_examen(self, request):
         """Crée une nouvelle session d'examen national avec les 3 matières combinées"""
         user = request.user
+        verifier_acces_examens(user)
         
         # Vérifier l'accès
         can_access_response = self.can_access(request)
@@ -3709,6 +3724,7 @@ class SessionExamenViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
     @action(detail=True, methods=['post'])
     def inscrire(self, request, pk=None):
         """Inscrire l'utilisateur à une session d'examen"""
+        verifier_acces_examens(request.user)
         session = self.get_object()
         user = request.user
         
@@ -3851,6 +3867,7 @@ class SessionCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
         return SessionComposition.objects.filter(utilisateur=self.request.user)
     
     def perform_create(self, serializer):
+        verifier_acces_examens(self.request.user)
         from .models import ConfigurationComposition
         
         matiere_combinee = serializer.validated_data.get('matiere_combinee')
@@ -4447,25 +4464,36 @@ from .serializers import (
     InitierPaiementSerializer, QuotaUtilisationSerializer, StatutAbonnementSerializer
 )
 import uuid
-import requests
-import hashlib
-from django.conf import settings
-
-# Configuration CinetPay depuis settings.py
-CINETPAY_API_KEY = settings.CINETPAY_API_KEY
-CINETPAY_SITE_ID = settings.CINETPAY_SITE_ID
-CINETPAY_SECRET_KEY = settings.CINETPAY_SECRET_KEY
-CINETPAY_BASE_URL = "https://api-checkout.cinetpay.com/v2"
+from django.http import HttpResponse
+from django.views.decorators.csrf import csrf_exempt
+from rest_framework.decorators import authentication_classes
+from . import cinetpay
 
 
-class PlanViewSet(viewsets.ReadOnlyModelViewSet):
-    """ViewSet pour lister les plans d'abonnement disponibles"""
-    queryset = Plan.objects.filter(est_actif=True)
+class PlanViewSet(viewsets.ModelViewSet):
+    """
+    Plans d'abonnement. Liste publique pour l'application ; modification réservée
+    aux administrateurs. Le prix enregistré ici est celui envoyé à CinetPay.
+    """
+    queryset = Plan.objects.all()
     serializer_class = PlanSerializer
-    permission_classes = [permissions.AllowAny]  # Plans visibles par tous
+    http_method_names = ['get', 'patch', 'head', 'options']
+    
+    def get_permissions(self):
+        if self.action == 'partial_update':
+            return [permissions.IsAdminUser()]
+        return [permissions.AllowAny()]
     
     def get_queryset(self):
-        return Plan.objects.filter(est_actif=True).order_by('ordre_affichage')
+        plans = Plan.objects.order_by('ordre_affichage')
+        # L'administration voit aussi les plans masqués ; l'application, jamais
+        if self.request.user.is_staff and (self.action == 'partial_update' or 'tous' in self.request.query_params):
+            return plans
+        return plans.filter(est_actif=True)
+    
+    def perform_update(self, serializer):
+        plan = serializer.save()
+        logger.info(f"[PLANS] {plan.code} modifié par {self.request.user.email}: {dict(serializer.validated_data)}")
 
 
 class AbonnementViewSet(viewsets.ReadOnlyModelViewSet):
@@ -4620,97 +4648,27 @@ class PaiementViewSet(viewsets.ViewSet):
             plan=plan,
             transaction_id=transaction_id,
             montant=plan.prix,
-            telephone=telephone
+            telephone=telephone or request.user.telephone or ''
         )
         
-        # Préparer les données pour CinetPay (champs minimaux requis)
-        cinetpay_data = {
-            "apikey": CINETPAY_API_KEY,
-            "site_id": CINETPAY_SITE_ID,
-            "transaction_id": transaction_id,
-            "amount": plan.prix,
-            "currency": "XOF",
-            "description": f"Abonnement {plan.nom} - Prépa Concours",
-            "customer_name": request.user.nom_complet or request.user.email,
-            "customer_email": request.user.email,
-            "notify_url": "https://api-concours.numerix.digital/api/paiement/webhook/",
-            "return_url": "https://api-concours.numerix.digital/api/paiement/retour/",
-            "channels": "ALL",
-            "metadata": transaction_id
-        }
-        
         try:
-            # Log des données envoyées (masquer les infos sensibles)
-            logger.info(f"[CINETPAY] URL: {CINETPAY_BASE_URL}/payment")
-            logger.info(f"[CINETPAY] API_KEY: {CINETPAY_API_KEY[:10]}...")
-            logger.info(f"[CINETPAY] SITE_ID: {CINETPAY_SITE_ID}")
-            logger.info(f"[CINETPAY] Transaction ID: {transaction_id}")
-            logger.info(f"[CINETPAY] Montant: {plan.prix}")
-            
-            # Appel à l'API CinetPay
-            response = requests.post(
-                f"{CINETPAY_BASE_URL}/payment",
-                json=cinetpay_data,
-                headers={"Content-Type": "application/json"},
-                timeout=30
-            )
-            
-            logger.info(f"[CINETPAY] Status code: {response.status_code}")
-            logger.info(f"[CINETPAY] Réponse brute: {response.text[:500] if response.text else 'VIDE'}")
-            
-            # Vérifier si la réponse est vide
-            if not response.text:
-                transaction.statut = 'failed'
-                transaction.save()
-                return Response({'detail': 'CinetPay a retourné une réponse vide'}, status=502)
-            
-            try:
-                result = response.json()
-            except ValueError as json_err:
-                logger.error(f"[CINETPAY] Erreur JSON: {json_err}, Réponse: {response.text[:200]}")
-                transaction.statut = 'failed'
-                transaction.save()
-                return Response({'detail': 'Réponse CinetPay invalide'}, status=502)
-            
-            logger.info(f"[CINETPAY] Réponse initiation: {result}")
-            
-            if result.get('code') == '201':
-                # Succès - Mise à jour de la transaction
-                payment_data = result.get('data', {})
-                transaction.payment_token = payment_data.get('payment_token')
-                transaction.payment_url = payment_data.get('payment_url')
-                transaction.cinetpay_response = result
-                transaction.save()
-                
-                return Response({
-                    'success': True,
-                    'transaction_id': transaction_id,
-                    'payment_url': payment_data.get('payment_url'),
-                    'payment_token': payment_data.get('payment_token'),
-                    'montant': plan.prix,
-                    'plan': plan.nom
-                })
-            else:
-                # Erreur CinetPay
-                transaction.statut = 'failed'
-                transaction.cinetpay_response = result
-                transaction.save()
-                
-                return Response({
-                    'success': False,
-                    'detail': result.get('message', 'Erreur lors de l\'initiation du paiement'),
-                    'code': result.get('code')
-                }, status=400)
-                
-        except requests.exceptions.Timeout:
+            paiement = cinetpay.creer_paiement(transaction, transaction.telephone)
+        except cinetpay.ErreurPaiement as erreur:
             transaction.statut = 'failed'
             transaction.save()
-            return Response({'detail': 'Timeout lors de la connexion à CinetPay'}, status=504)
-        except Exception as e:
-            logger.error(f"[CINETPAY] Erreur initiation: {str(e)}")
-            transaction.statut = 'failed'
-            transaction.save()
-            return Response({'detail': f'Erreur: {str(e)}'}, status=500)
+            return Response({'success': False, 'detail': str(erreur)}, status=400)
+        
+        transaction.payment_url = paiement['payment_url']
+        transaction.cinetpay_response = paiement
+        transaction.save()
+        
+        return Response({
+            'success': True,
+            'transaction_id': transaction_id,
+            'payment_url': transaction.payment_url,
+            'montant': plan.prix,
+            'plan': plan.nom
+        })
     
     @action(detail=False, methods=['post'])
     def verifier(self, request):
@@ -4728,60 +4686,30 @@ class PaiementViewSet(viewsets.ViewSet):
         except Transaction.DoesNotExist:
             return Response({'detail': 'Transaction non trouvée'}, status=404)
         
-        # Vérifier le statut auprès de CinetPay
-        check_data = {
-            "apikey": CINETPAY_API_KEY,
-            "site_id": CINETPAY_SITE_ID,
-            "transaction_id": transaction_id
-        }
-        
         try:
-            response = requests.post(
-                f"{CINETPAY_BASE_URL}/payment/check",
-                json=check_data,
-                headers={"Content-Type": "application/json"},
-                timeout=30
-            )
-            
-            result = response.json()
-            logger.info(f"[CINETPAY] Vérification {transaction_id}: {result}")
-            
-            if result.get('code') == '00':
-                data = result.get('data', {})
-                status = data.get('status')
-                
-                if status == 'ACCEPTED':
-                    # Paiement accepté - Activer l'abonnement
-                    self._activer_abonnement(transaction, data)
-                    return Response({
-                        'success': True,
-                        'statut': 'success',
-                        'message': 'Paiement confirmé, abonnement activé'
-                    })
-                elif status == 'REFUSED':
-                    transaction.statut = 'failed'
-                    transaction.cinetpay_response = result
-                    transaction.save()
-                    return Response({
-                        'success': False,
-                        'statut': 'failed',
-                        'message': 'Paiement refusé'
-                    })
-                else:
-                    return Response({
-                        'success': False,
-                        'statut': 'pending',
-                        'message': 'Paiement en attente'
-                    })
-            else:
-                return Response({
-                    'success': False,
-                    'detail': result.get('message', 'Erreur de vérification')
-                }, status=400)
-                
-        except Exception as e:
-            logger.error(f"[CINETPAY] Erreur vérification: {str(e)}")
-            return Response({'detail': f'Erreur: {str(e)}'}, status=500)
+            statut = self.actualiser(transaction)
+        except cinetpay.ErreurPaiement as erreur:
+            return Response({'success': False, 'detail': str(erreur)}, status=502)
+        
+        messages = {
+            'success': 'Paiement confirmé, abonnement activé',
+            'failed': 'Le paiement a été refusé ou annulé',
+            'pending': 'Paiement en attente',
+        }
+        return Response({'success': statut == 'success', 'statut': statut, 'message': messages[statut]})
+    
+    def actualiser(self, transaction):
+        """Demande le statut à CinetPay et active l'abonnement si le paiement est accepté."""
+        if transaction.statut == 'success':
+            return 'success'
+        statut, donnees = cinetpay.lire_statut(transaction.transaction_id)
+        if statut == 'success':
+            self._activer_abonnement(transaction, donnees)
+        elif statut == 'failed':
+            # Sans écraser une activation faite au même moment par le webhook
+            Transaction.objects.filter(pk=transaction.pk).exclude(statut='success').update(
+                statut='failed', cinetpay_response=donnees)
+        return statut
     
     def _activer_abonnement(self, transaction, cinetpay_data):
         """
@@ -4825,91 +4753,51 @@ class PaiementViewSet(viewsets.ViewSet):
             transaction.abonnement = abonnement
             transaction.statut = 'success'
             transaction.date_paiement = timezone.now()
-            transaction.methode_paiement = cinetpay_data.get('payment_method', '')
-            transaction.cinetpay_transaction_id = cinetpay_data.get('cpm_trans_id', '')
+            transaction.methode_paiement = str(cinetpay_data.get('payment_method') or '')[:50]
+            transaction.cinetpay_transaction_id = str(cinetpay_data.get('transaction_id') or '')[:100]
             transaction.cinetpay_response = cinetpay_data
             transaction.save()
         
             logger.info(f"[ABONNEMENT] Activé pour {transaction.utilisateur.email} - Plan: {plan.nom}")
 
 
-@api_view(['POST'])
+@api_view(['GET', 'POST'])
+@authentication_classes([])
 @permission_classes([permissions.AllowAny])
 def cinetpay_webhook(request):
-    """Webhook appelé par CinetPay pour notifier le statut du paiement"""
-    logger.info(f"[CINETPAY WEBHOOK] Données reçues: {request.data}")
+    """
+    Appelé par CinetPay quand un paiement change de statut. Le contenu reçu sert
+    seulement à retrouver la transaction : le statut est redemandé à CinetPay.
+    """
+    if request.method == 'GET':
+        return Response({'status': 'ok'})  # CinetPay teste ainsi l'adresse
     
-    # Récupérer les données du webhook
-    cpm_trans_id = request.data.get('cpm_trans_id')
-    cpm_site_id = request.data.get('cpm_site_id')
-    cpm_trans_status = request.data.get('cpm_trans_status')
-    cpm_custom = request.data.get('cpm_custom')  # Souvent alimenté par "metadata"
-    
-    # Selon les implémentations, l'ID de transaction peut arriver sous différents champs.
-    transaction_id = cpm_custom or request.data.get('transaction_id') or request.data.get('cpm_trans_id')
-    
-    if not transaction_id:
-        logger.warning("[CINETPAY WEBHOOK] Identifiant de transaction manquant (cpm_custom/transaction_id/cpm_trans_id)")
-        # Répondre 200 pour éviter les retries/bad gateway côté CinetPay, tout en loggant.
-        return Response({'status': 'ok', 'message': 'transaction_id manquant'}, status=200)
+    transaction_id = request.data.get('merchant_transaction_id') or request.data.get('cpm_trans_id')
+    transaction = Transaction.objects.filter(transaction_id=transaction_id).first() if transaction_id else None
+    if transaction is None:
+        logger.warning(f"[CINETPAY WEBHOOK] Transaction inconnue: {transaction_id}")
+        return Response({'detail': 'Transaction inconnue'}, status=404)
     
     try:
-        transaction = Transaction.objects.get(transaction_id=transaction_id)
-    except Transaction.DoesNotExist:
-        logger.error(f"[CINETPAY WEBHOOK] Transaction non trouvée: {transaction_id}")
-        # Idem: 200 pour éviter les retries; on loggue et on sort.
-        return Response({'status': 'ok', 'message': 'Transaction non trouvée'}, status=200)
-    
-    # Vérifier le statut auprès de CinetPay pour confirmer
-    check_data = {
-        "apikey": CINETPAY_API_KEY,
-        "site_id": CINETPAY_SITE_ID,
-        "transaction_id": transaction_id
-    }
-    
-    try:
-        response = requests.post(
-            f"{CINETPAY_BASE_URL}/payment/check",
-            json=check_data,
-            headers={"Content-Type": "application/json"},
-            timeout=30
-        )
-        
-        result = response.json()
-        
-        if result.get('code') == '00':
-            data = result.get('data', {})
-            status = data.get('status')
-            
-            if status == 'ACCEPTED' and transaction.statut != 'success':
-                # Activer l'abonnement
-                paiement_viewset = PaiementViewSet()
-                paiement_viewset._activer_abonnement(transaction, data)
-                logger.info(f"[CINETPAY WEBHOOK] Abonnement activé via webhook: {transaction_id}")
-            elif status == 'REFUSED':
-                transaction.statut = 'failed'
-                transaction.cinetpay_response = result
-                transaction.save()
-                
-    except Exception as e:
-        logger.error(f"[CINETPAY WEBHOOK] Erreur: {str(e)}")
-    
+        statut = PaiementViewSet().actualiser(transaction)
+    except cinetpay.ErreurPaiement:
+        return Response({'detail': 'Statut indisponible'}, status=502)  # CinetPay renverra la notification
+    logger.info(f"[CINETPAY WEBHOOK] {transaction_id}: {statut}")
     return Response({'status': 'ok'})
 
 
-@api_view(['GET'])
-@permission_classes([permissions.AllowAny])
+@csrf_exempt
 def cinetpay_retour(request):
-    """Page de retour après paiement CinetPay"""
-    transaction_id = request.GET.get('transaction_id')
-    
-    # Rediriger vers l'app mobile avec le statut
-    # En production, utiliser un deep link vers l'app
-    return Response({
-        'message': 'Paiement traité',
-        'transaction_id': transaction_id,
-        'instruction': 'Vous pouvez fermer cette page et retourner à l\'application'
-    })
+    """Page vue dans le navigateur après le paiement ; l'application vérifie ensuite le statut."""
+    return HttpResponse("""<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prépa Concours CI</title></head>
+<body style="margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#ff6600;font-family:sans-serif">
+<main style="background:#fff;border-radius:24px;padding:32px 24px;margin:20px;max-width:340px;text-align:center">
+<h1 style="color:#ff6600;font-size:24px;margin:0 0 12px">Merci !</h1>
+<p style="color:#1F2937;font-size:17px;line-height:1.5;margin:0">Fermez cette page pour revenir dans l'application
+Prépa Concours CI. Votre paiement y sera vérifié automatiquement.</p>
+</main></body></html>""")
 
 
 @api_view(['POST'])
