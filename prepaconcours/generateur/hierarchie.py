@@ -61,6 +61,14 @@ SPORT = re.compile(r'football|olympique|joueurs|marathon|sport', re.I)
 PAYS_PAR_LONGUEUR = sorted(PAYS, key=lambda p: -len(p['nom']))
 
 
+# Leçons des classeurs de seeds/ fournis avant la hiérarchie
+LECONS_DE_DEPART = {
+    'Évaluation de culture générale': (GENERAL, 'Culture générale', 'Connaissances générales', 'Évaluation de culture générale'),
+    "Histoire de la Côte d'Ivoire": ('Afrique', IVOIRE, HISTOIRE_GEO, 'Histoire'),
+    "Géographie de l'Afrique": ('Afrique', "Toute l'Afrique", HISTOIRE_GEO, 'Géographie'),
+}
+
+
 def _general(sous_categorie, lecon):
     return GENERAL, sous_categorie, 'Connaissances générales', lecon
 
@@ -93,6 +101,8 @@ def ranger(texte, explication, lecon):
     (catégorie, sous-catégorie, domaine, leçon) d'une question générée, ou None si sa leçon n'est pas un thème du générateur.
     `lecon` : nom donné par le générateur, « Capitales d'Afrique 1 ».
     """
+    if lecon.strip() in LECONS_DE_DEPART:
+        return LECONS_DE_DEPART[lecon.strip()]
     trouve = re.fullmatch(r'(.+) (\d+)', lecon.strip())
     if not trouve or trouve[1] not in THEMES_GENERES:
         return None

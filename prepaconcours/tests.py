@@ -687,6 +687,15 @@ class RangementTest(TestCase):
         self.assertFalse(Lecon.objects.filter(id=ancienne.id).exists())
         self.assertEqual(Lecon.objects.filter(id__in=[manuelle.id, evaluation.id], domaine__isnull=True).count(), 2)
 
+    def test_lecons_des_premiers_classeurs(self):
+        matiere = Matiere.objects.create(nom='Culture Générale', choix_concours='ENA', tour_ena='premier_tour')
+        lecon = Lecon.objects.create(nom='Évaluation de culture générale', matiere=matiere, type_lecon='evaluation')
+        question = Question.objects.create(texte='Q', matiere=matiere, lecon=lecon, type_source='evaluation')
+        self.assertEqual([ranger_culture_generale('evaluation'), ranger_culture_generale('evaluation')], [1, 0])
+        question.refresh_from_db()
+        self.assertEqual(question.lecon.get_full_path(),
+                         'Culture Générale > Thèmes généraux > Culture générale > Connaissances générales > Évaluation de culture générale')
+
     def test_chaque_theme_a_une_thematique(self):
         for _, matiere, themes in MATIERES[1:]:
             for theme, _ in themes:

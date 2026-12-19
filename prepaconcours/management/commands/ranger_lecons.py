@@ -17,7 +17,9 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         for type_lecon, libelle in (('quiz', 'Quiz'), ('evaluation', 'Évaluations')):
             questions, lecons = ranger_les_lecons(type_lecon)
-            reste = Lecon.objects.filter(type_lecon=type_lecon, domaine__isnull=True).count()
+            reste = Lecon.objects.filter(type_lecon=type_lecon, domaine__isnull=True, questions__isnull=False).distinct()
             self.stdout.write(f'{libelle} : {questions} questions de culture générale rangées, {lecons} leçons des autres matières '
-                              f'regroupées, {reste} leçons restent dans « Autres thèmes »')
+                              f'regroupées, {len(reste)} leçons restent dans « Autres thèmes »')
+            for lecon in reste[:20]:
+                self.stdout.write(f'    {lecon.matiere.nom} : {lecon.nom}')
         self.stdout.write(self.style.SUCCESS('Terminé'))
