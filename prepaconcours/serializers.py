@@ -596,13 +596,6 @@ class RegisterSerializer(serializers.ModelSerializer):
             validated_data['code_pin'] = make_password(pin)
         return Utilisateur.objects.create_user(**validated_data)
 
-class PasswordResetSerializer(serializers.Serializer):
-    email = serializers.EmailField()
-
-class PasswordResetConfirmSerializer(serializers.Serializer):
-    token = serializers.CharField()
-    password = serializers.CharField(write_only=True, required=True, validators=[validate_password])
-
 class RequestIPResetSerializer(serializers.Serializer):
     email = serializers.EmailField(required=False)
     telephone = serializers.CharField(required=False)

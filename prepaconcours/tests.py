@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pandas as pd
 from django.conf import settings
+from django.core import mail
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import CommandError, call_command
@@ -499,6 +500,96 @@ class ClassementTest(TestCase):
                          [(b.id, 6.4, 2), (a.id, 4, 1), (d.id, 0.8, 1), (c.id, 0.8, 1)])  # à égalité, le premier à finir
         self.assertEqual([x['utilisateur']['id'] for x in self.lire(a, 'anglais')['classement']], [a.id, b.id, d.id, c.id])
         self.assertNotIn('@', str(toutes))
+
+
+    def test_derniere_epreuve(self):
+        a, b = self.candidats[:2]
+        self.composer(a, 13.5, 'culture_aptitude', 40, jours=3)
+        self.composer(a, 7, jours=2)
+        self.composer(a, 6)  # 12 / 20, moins bien que la précédente
+        self.composer(b, 6.5)
+        self.composer(a, 10, 'logique_combinee', 40, type_session='entrainement')
+        api = APIClient()
+        api.force_authenticate(a)
+        donnees = api.get('/api/sessions_composition/classement/?derniere=1').data
+        self.assertEqual((donnees['derniere']['matiere'], donnees['derniere']['note']), ('anglais', 12))
+        self.assertEqual((donnees['user_position'], donnees['total_participants'], donnees['classement'][0]['score']), (1, 2, 14))
+        api.force_authenticate(self.candidats[5])
+        donnees = api.get('/api/sessions_composition/classement/?derniere=1').data
+        self.assertEqual((donnees['derniere'], donnees['user_position'], donnees['total_participants']), (None, None, 2))
+
+
+class MotDePasseOublieTest(TestCase):
+    def setUp(self):
+        self.user = Utilisateur.objects.create_user('awa@test.ci', 'ancien-passe', nom_complet='Awa <b>Kone</b>', pin_echecs=5)
+        self.api = APIClient()
+
+    def demander(self, email='AWA@test.ci'):
+        return self.api.post('/api/auth/password-reset/', {'email': email}, format='json')
+
+    def changer(self, code, passe='Nouveau-passe-7', email='awa@test.ci'):
+        return self.api.post('/api/auth/reset-password-confirm/', {'email': email, 'code': code, 'new_password': passe}, format='json')
+
+    def code(self):
+        return mail.outbox[-1].subject[:6]
+
+    def vieillir(self, **duree):
+        self.user.code_reinitialisation.refresh_from_db()
+        demande = self.user.code_reinitialisation
+        demande.envoye_le -= timedelta(**duree)
+        demande.save()
+
+    def test_parcours_complet(self):
+        reponse = self.demander()
+        self.assertEqual(reponse.status_code, 200)
+        self.assertEqual(mail.outbox[0].to, ['awa@test.ci'])
+        code = self.code()
+        self.assertIn(code, mail.outbox[0].body)
+        self.assertNotIn('<b>Kone', mail.outbox[0].alternatives[0][0])
+        self.assertNotIn(code, self.user.code_reinitialisation.code)
+        faible = self.changer(code, '12345678')
+        self.assertEqual((faible.status_code, list(faible.data)), (400, ['new_password']))
+        self.assertEqual(self.changer(code).status_code, 200)  # le code a survécu au mot de passe refusé
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password('Nouveau-passe-7'))
+        self.assertEqual(self.user.pin_echecs, 0)
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(self.changer(code, 'Encore-un-autre-8').status_code, 400)  # une seule fois
+
+    def test_email_inconnu(self):
+        self.assertEqual(self.demander('inconnu@test.ci').data, self.demander().data)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(self.demander('pas-un-email').status_code, 400)
+        self.assertEqual(self.changer('123456', email='inconnu@test.ci').data, self.changer('abc').data)
+
+    def test_cinq_essais_puis_expiration(self):
+        self.demander()
+        code = self.code()
+        faux = '000000' if code != '000000' else '111111'
+        for _ in range(5):
+            self.assertEqual(self.changer(faux).status_code, 400)
+        self.assertEqual(self.changer(code).status_code, 400)
+        self.vieillir(minutes=2)
+        self.demander()
+        self.vieillir(minutes=31)
+        self.assertEqual(self.changer(self.code()).status_code, 400)
+
+    def test_envois_limites(self):
+        self.demander()
+        self.demander()
+        self.assertEqual(len(mail.outbox), 1)  # moins d'une minute
+        for _ in range(7):
+            self.vieillir(minutes=2)
+            self.assertEqual(self.demander().status_code, 200)
+        self.vieillir(minutes=2)
+        self.assertEqual(self.demander().status_code, 429)
+        self.assertEqual(len(mail.outbox), 8)
+
+    def test_messagerie_en_panne(self):
+        with patch('prepaconcours.mot_de_passe.send_email', side_effect=OSError), self.assertLogs('prepaconcours.mot_de_passe'):
+            self.assertEqual(self.demander().status_code, 503)
+        self.assertEqual(self.demander().status_code, 200)
+        self.assertEqual(len(mail.outbox), 1)
 
 
 class NotificationsTest(TestCase):

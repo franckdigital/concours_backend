@@ -955,6 +955,17 @@ class IPResetRequest(models.Model):
     def __str__(self):
         return f"Reset IP {self.utilisateur.nom_complet} ({self.token})"
 
+# --- Mot de passe oublié ---
+class CodeReinitialisation(models.Model):
+    """Le dernier code envoyé par email à un utilisateur (voir mot_de_passe.py)"""
+    utilisateur = models.OneToOneField(Utilisateur, on_delete=models.CASCADE, related_name='code_reinitialisation')
+    code = models.CharField(max_length=128, blank=True, default='', editable=False, help_text="Haché ; vide une fois utilisé")
+    envoye_le = models.DateTimeField(null=True, blank=True)
+    essais = models.PositiveIntegerField(default=0)
+    # Nombre d'envois depuis « jour », pour en limiter le nombre
+    jour = models.DateTimeField()
+    envois = models.PositiveIntegerField(default=0)
+
 # --- Session Composition ---
 class SessionComposition(models.Model):
     TYPE_SESSION_CHOICES = [

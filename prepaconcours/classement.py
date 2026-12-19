@@ -74,3 +74,20 @@ def classement_pour(utilisateur, matiere=None):
         ligne['utilisateur'] = {'id': identifiant, 'nom_complet': noms.get(identifiant) or 'Candidat'}
         ligne['is_current_user'] = identifiant == utilisateur.id
     return {'classement': premiers, 'autour': autour, 'total_participants': len(lignes), 'user_position': rang}
+
+
+def derniere_epreuve(utilisateur):
+    """La dernière épreuve rendue par le candidat, sa note, et le classement de cette épreuve.
+
+    Le classement retient la meilleure note : elle peut être au-dessus de la dernière.
+    """
+    session = SessionComposition.objects.filter(
+        utilisateur=utilisateur, est_terminee=True, type_session='composition',
+    ).order_by('-date_fin', '-id').first()
+    if not session:
+        return {**classement_pour(utilisateur), 'derniere': None}
+    return {**classement_pour(utilisateur, session.matiere_combinee), 'derniere': {
+        'matiere': session.matiere_combinee,
+        'nom': session.get_matiere_combinee_display(),
+        'note': round(note_sur_20(session.score_final, session.nombre_total_questions), 2),
+    }}

@@ -271,12 +271,13 @@ CINETPAY_NOTIFY_URL = f'{APP_BASE_URL}/api/paiement/webhook/'
 
 # Email (SMTP Gmail)
 EMAIL_BACKEND = 'django.core.mail.backends.smtp.EmailBackend'
-EMAIL_HOST = 'smtp.gmail.com'
+EMAIL_HOST = os.environ.get('EMAIL_HOST', 'smtp.gmail.com')
 EMAIL_PORT = 587
 EMAIL_USE_TLS = True
-EMAIL_HOST_USER = 'franckalain.digital@gmail.com'
+EMAIL_TIMEOUT = 15  # secondes ; sinon une panne de messagerie bloque le serveur
+EMAIL_HOST_USER = os.environ.get('EMAIL_HOST_USER', 'franckalain.digital@gmail.com')
 EMAIL_HOST_PASSWORD = env_requise('EMAIL_HOST_PASSWORD')
-DEFAULT_FROM_EMAIL = 'Prépa Concours CI <franckalain.digital@gmail.com>'
+DEFAULT_FROM_EMAIL = f'Prépa Concours CI <{EMAIL_HOST_USER}>'
 
 
 # ===========================================

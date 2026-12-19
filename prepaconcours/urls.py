@@ -3,7 +3,7 @@ from rest_framework.routers import DefaultRouter
 from .views import (
     CycleViewSet, MatiereViewSet, UtilisateurViewSet, QuestionViewSet, ChoixViewSet,
     TentativeViewSet, ReponseTentativeViewSet, CertificatViewSet, ImportExcelViewSet,
-    RegisterView, PasswordResetView, PasswordResetConfirmView,
+    RegisterView,
     CustomTokenObtainPairView, TokenBlacklistView,
     ResetUserIPAdminView, RequestIPResetView, ConfirmIPResetView,
     ProfileView, ChangePasswordView, SessionQuizViewSet,
@@ -36,6 +36,7 @@ from .views import (
     # Cours Fonction Publique (PDF/Video)
     MatiereCoursFPViewSet, LeconCoursFPViewSet
 )
+from .mot_de_passe import changer_mot_de_passe, demander_code
 from .notifications import AnnonceViewSet, liste as notifications_liste, marquer_lues
 from .views_auth import code_pin_view, login_view, profile_view
 # Import des vues IA
@@ -121,8 +122,8 @@ urlpatterns = [
     path('auth/request-ip-reset/', RequestIPResetView.as_view(), name='request_ip_reset'),
     path('auth/confirm-ip-reset/', ConfirmIPResetView.as_view(), name='confirm_ip_reset'),
     path('auth/register/', RegisterView.as_view(), name='register'),
-    path('auth/password-reset/', PasswordResetView.as_view(), name='password_reset'),
-    path('auth/reset-password-confirm/', PasswordResetConfirmView.as_view(), name='password_reset_confirm'),
+    path('auth/password-reset/', demander_code, name='password_reset'),
+    path('auth/reset-password-confirm/', changer_mot_de_passe, name='password_reset_confirm'),
     # path('auth/login/', CustomTokenObtainPairView.as_view(), name='token_obtain_pair'),
     path('auth/refresh/', TokenRefreshView.as_view(), name='token_refresh'),
     path('auth/logout/', TokenBlacklistView.as_view(), name='token_blacklist'),
