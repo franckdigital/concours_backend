@@ -17,7 +17,8 @@ from .correction import bonne_reponse_ena, choix_ordonnes
 from .generateur.base import cle
 from .generateur.production import MATIERES
 from .generateur.thematiques import regrouper
-from .rangement import ranger_culture_generale, ranger_les_quiz
+from .rangement import ranger_culture_generale, ranger_les_lecons
+from .import_questions import importer_questions
 from .models import Abonnement, CategorieFP, ConcoursFP, DomaineFP, LeconFP, MatiereFP, Plan, SessionQuizFP, SousCategorieFP, Tentative, Transaction, Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
@@ -419,6 +420,26 @@ class TirageTest(TestCase):
         refus = self.client.post(url, creation, format='json')
         self.assertEqual((refus.status_code, refus.data['code'], refus.data['success']), (429, 'limite_atteinte', False))
 
+    def test_evaluation_par_lecon(self):
+        lecon, autre = self.creer_lecon('Éval 1', 20, 1, 'evaluation'), self.creer_lecon('Éval 2', 30, 2, 'evaluation')
+        adresse = f'/api/ena-navigation/arborescence/?matiere_id={self.matiere.id}'
+        self.assertEqual([x['nom'] for x in self.client.get(f'{adresse}&type_source=evaluation').data['autres_lecons']], ['Éval 1', 'Éval 2'])
+        self.assertEqual([x['nom'] for x in self.client.get(adresse).data['autres_lecons']], ['Verbes 1'])
+        self.assertEqual(self.client.get(f'{adresse}&type_source=x').status_code, 400)
+
+        creer = lambda **donnees: self.client.post('/api/evaluation/matiere/create/', {
+            'matiere_id': self.matiere.id, 'nb_questions': 50, **donnees}, format='json')
+        for invalide in (self.lecon.id, 0x7fffffff, 'x'):  # une leçon de quiz, une leçon inconnue
+            self.assertEqual(creer(lecon_id=invalide).status_code, 400)
+        session = creer(lecon_id=lecon.id).data['data']['id']
+        self.assertEqual(set(Question.objects.filter(id__in=self.repondre(session)).values_list('lecon', flat=True)), {lecon.id})
+        suite = self.client.get(f'/api/sessions_quiz/{session}/suite/').data
+        self.assertEqual((suite['meme_lecon']['lecon'], suite['proposition']['mode'], suite['proposition']['lecon']), (lecon.id, 'lecon', autre.id))
+        # Sans leçon, l'évaluation mélange toute la matière
+        session = creer().data['data']['id']
+        self.repondre(session)
+        self.assertEqual(self.client.get(f'/api/sessions_quiz/{session}/suite/').data['proposition']['mode'], 'evaluation')
+
     def test_composition_sans_reprise(self):
         plan = Plan.objects.create(code='basique', nom='Basique', prix=2000, duree='1_mois')
         Abonnement.objects.create(utilisateur=self.candidat, plan=plan, statut='actif', date_fin=timezone.now() + timedelta(days=30))
@@ -457,11 +478,10 @@ class GenerationTest(TestCase):
                 self.assertEqual((Question.objects.count(), QuestionExamen.objects.count()), (2000, 240))
             plan = pd.read_excel(f'{dossier}/lecons/plan_lecons_2026-12-18.xlsx')
         self.assertEqual(plan['nombre_questions'].sum(), 1000)
-        rangees = plan[(plan['matiere_nom'] == 'Culture Générale') & (plan['type_lecon'] == 'quiz')]
-        self.assertEqual((len(plan) - len(rangees), rangees['nombre_questions'].sum()), (18, 100))
-        quiz = plan[plan['type_lecon'] == 'quiz']
-        self.assertFalse(quiz[['categorie_nom', 'sous_categorie_nom', 'domaine_nom']].isna().any().any())
-        self.assertFalse(Question.objects.filter(type_source='quiz', lecon__domaine__isnull=True).exists())
+        rangees = plan[plan['matiere_nom'] == 'Culture Générale']
+        self.assertEqual((len(plan) - len(rangees), rangees['nombre_questions'].sum()), (16, 200))
+        self.assertFalse(plan[['categorie_nom', 'sous_categorie_nom', 'domaine_nom']].isna().any().any())
+        self.assertFalse(Question.objects.filter(lecon__domaine__isnull=True).exists())
         culture = Question.objects.filter(type_source='quiz', matiere__nom='Culture Générale')
         self.assertEqual(culture.count(), 200)
 
@@ -570,10 +590,28 @@ class RangementTest(TestCase):
         synonymes = Lecon.objects.create(nom='Synonymes 1', matiere=verbale)
         manuelle = Lecon.objects.create(nom='Dictée', matiere=verbale)
         evaluation = Lecon.objects.create(nom='Synonymes 1', matiere=verbale, type_lecon='evaluation')
-        self.assertEqual([ranger_les_quiz(), ranger_les_quiz()], [(0, 1), (0, 0)])
+        self.assertEqual([ranger_les_lecons('quiz'), ranger_les_lecons('quiz')], [(0, 1), (0, 0)])
         synonymes.refresh_from_db()
         self.assertEqual(synonymes.get_full_path(), 'Aptitude Verbale > Vocabulaire > Synonymes > Exercices > Synonymes 1')
         self.assertEqual(Lecon.objects.filter(id__in=[manuelle.id, evaluation.id], domaine__isnull=True).count(), 2)
+
+        call_command('ranger_lecons', stdout=StringIO())
+        evaluation.refresh_from_db()
+        self.assertEqual((evaluation.domaine, evaluation.type_lecon), (synonymes.domaine, 'evaluation'))
+
+    def test_ancien_classeur_d_evaluation(self):
+        """Classeur sans hiérarchie, importé avant puis après le rangement : aucune question en double"""
+        matiere = Matiere.objects.create(nom='Culture Générale', choix_concours='ENA', tour_ena='premier_tour')
+        ancienne = Lecon.objects.create(nom="Capitales d'Afrique 1", matiere=matiere, type_lecon='evaluation')
+        Question.objects.create(texte='Quelle est la capitale du Mali ?', matiere=matiere, lecon=ancienne, type_source='evaluation')
+        fichier = BytesIO()
+        pd.DataFrame([{'texte': f'Quelle est la capitale du {pays} ?', 'type_question': 'texte_court', 'matiere_nom': matiere.nom,
+                       'lecon_nom': ancienne.nom, 'reponse_attendue': 'x'} for pays in ('Mali', 'Togo')]).to_excel(fichier, index=False)
+        for creees in (1, 0):
+            fichier.seek(0)
+            self.assertEqual(importer_questions(fichier, 'evaluation')['questions_importees'], creees)
+        self.assertEqual(set(Question.objects.values_list('lecon__nom', 'lecon__domaine__sous_categorie__nom', 'lecon__type_lecon')),
+                         {('Géographie', 'Mali', 'evaluation'), ('Capitales', "Toute l'Afrique", 'evaluation')})
 
 
 class ConnexionTest(TestCase):

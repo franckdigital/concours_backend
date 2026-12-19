@@ -20,7 +20,7 @@ from django.db import transaction
 
 from prepaconcours.generateur.production import DOSSIERS
 from prepaconcours.import_questions import importer_questions, importer_questions_examen
-from prepaconcours.rangement import ranger_les_quiz
+from prepaconcours.rangement import ranger_les_lecons
 from prepaconcours.models import Categorie, Domaine, Lecon, Matiere, Question, QuestionExamen, SousCategorie
 
 FICHIERS = {
@@ -51,12 +51,13 @@ class Command(BaseCommand):
                     for chemin in self._fichiers(type_source, options['dossier'])]
         if not fichiers:
             raise CommandError(f"Aucun classeur trouvé dans {options['dossier']}")
-        if options['type'] in (None, 'quiz'):
-            questions, lecons = ranger_les_quiz()
-            if questions:
-                self.stdout.write(f'Culture générale : {questions} questions rangées dans la hiérarchie')
-            if lecons:
-                self.stdout.write(f'Autres matières : {lecons} leçons regroupées par thématique')
+        for type_source in ('quiz', 'evaluation'):
+            if options['type'] in (None, type_source):
+                questions, lecons = ranger_les_lecons(type_source)
+                if questions:
+                    self.stdout.write(f'Culture générale ({type_source}) : {questions} questions rangées dans la hiérarchie')
+                if lecons:
+                    self.stdout.write(f'Autres matières ({type_source}) : {lecons} leçons regroupées par thématique')
         # Les lots sont volumineux : chacun est enregistré à part, et la commande peut être relancée
         with transaction.atomic() if not options['dossier'] else nullcontext():
             for type_source, chemin in fichiers:

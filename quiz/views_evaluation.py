@@ -65,7 +65,8 @@ def create_matiere_evaluation(request):
     if not matiere_id.isdigit():
         return Response({'success': False, 'error': 'matiere_id est requis'}, status=status.HTTP_400_BAD_REQUEST)
     try:
-        session = get_evaluation_manager(request.user).create_matiere_evaluation_session(int(matiere_id), request.data.get('nb_questions'))
+        session = get_evaluation_manager(request.user).create_matiere_evaluation_session(
+            int(matiere_id), request.data.get('nb_questions'), request.data.get('lecon_id'))
     except LimiteAtteinte as limite:
         return Response({'success': False, 'error': limite.detail['detail'], **limite.detail}, status=limite.status_code)
     except ValueError as e:

@@ -101,13 +101,13 @@ def type_de_session(session):
     return premiere or (session.lecon.type_lecon if session.lecon else 'quiz')
 
 
-def _lecons_avec_nouveautes(user, matiere):
-    """Leçons de quiz actives : (leçon, total, jamais traitées)"""
+def _lecons_avec_nouveautes(user, matiere, type_source):
+    """Leçons actives de ce type : (leçon, total, jamais traitées)"""
     traitees = dict(ReponseTentative.objects.filter(
-        tentative__utilisateur=user, question__matiere=matiere, question__type_source='quiz',
+        tentative__utilisateur=user, question__matiere=matiere, question__type_source=type_source,
     ).values_list('question__lecon_id').annotate(n=Count('question_id', distinct=True)))
-    lecons = Lecon.objects.filter(matiere=matiere, type_lecon='quiz', active=True).select_related('domaine__sous_categorie').annotate(
-        total=Count('questions', filter=Q(questions__type_source='quiz'))).filter(total__gt=0)
+    lecons = Lecon.objects.filter(matiere=matiere, type_lecon=type_source, active=True).select_related('domaine__sous_categorie').annotate(
+        total=Count('questions', filter=Q(questions__type_source=type_source))).filter(total__gt=0)
     return [(lecon, lecon.total, lecon.total - traitees.get(lecon.id, 0)) for lecon in lecons]
 
 
@@ -139,7 +139,8 @@ def suite(user, session):
         retour['message'] = message_limite(matiere, type_source)
         return retour
 
-    if type_source == 'evaluation':
+    # Une évaluation porte sur une leçon, ou mélange celles de toute la matière
+    if type_source == 'evaluation' and session.questions.values('lecon').distinct().count() > 1:
         questions = Question.objects.filter(matiere=matiere, type_source='evaluation', lecon__isnull=False)
         total = questions.count()
         nouvelles = total - len(_deja_traitees(user, questions))
@@ -150,7 +151,7 @@ def suite(user, session):
                              else 'Vous avez traité toutes les questions : la prochaine évaluation reprendra d\'abord celles que vous avez ratées.')
         return retour
 
-    lecons = _lecons_avec_nouveautes(user, matiere)
+    lecons = _lecons_avec_nouveautes(user, matiere, type_source)
     ordre = session.lecon.ordre if session.lecon else -1
     autres = []
     for lecon, total, nouvelles in lecons:
@@ -170,6 +171,6 @@ def suite(user, session):
         nouvelles = sum(nouvelles for *_, nouvelles in lecons)
         retour['proposition'] = {'mode': 'mixte', 'lecon': None, 'lecon_nom': None, 'disponibles': total, 'nouvelles': nouvelles,
                                  'nb_questions': min(maximum, total)}
-        retour['message'] = ('Les autres quiz n\'ont plus de question nouvelle. Nous vous proposons un mélange de toute la matière : '
+        retour['message'] = (f'Les autres {"quiz" if type_source == "quiz" else "évaluations"} n\'ont plus de question nouvelle. Nous vous proposons un mélange de toute la matière : '
                              'd\'abord les questions restantes et celles que vous avez ratées.')
     return retour

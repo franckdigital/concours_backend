@@ -141,22 +141,19 @@ def produire(date, deja_vus, par_jour=200, jours=JOURS_PAR_SEMAINE, examen=1000,
                 jour_prevu = date + timedelta(days=jour - 1)
                 nouvelles = [_ligne(q, matiere_nom=nom, lecon_nom=nom_lecon, jour=jour, date_generation=date) for q in questions]
                 lignes += nouvelles
-                branche = {}
-                if type_source == 'quiz':
-                    for ligne in nouvelles:
-                        placer(ligne)
-                    if nom == CULTURE_GENERALE:
-                        continue  # plan établi plus bas : les questions de cette leçon sont parties dans plusieurs autres
-                    branche = {colonne: nouvelles[0][colonne] for colonne in HIERARCHIE[:3]}
+                for ligne in nouvelles:
+                    placer(ligne)
+                if nom == CULTURE_GENERALE:
+                    continue  # plan établi plus bas : les questions de cette leçon sont parties dans plusieurs autres
                 lecons.append({
-                    **branche,
+                    **{colonne: nouvelles[0][colonne] for colonne in HIERARCHIE[:3]},
                     'nom': nom_lecon, 'matiere_nom': nom, 'type_lecon': type_source, 'ordre': 100 + ordre,
                     'description': f'{QUESTIONS_PAR_LECON} questions : {themes[numero][0].lower()}',
                     'nombre_questions': len(questions), 'jour': jour, 'date_prevue': jour_prevu, 'date_generation': date,
                 })
 
-            if type_source == 'quiz' and nom == CULTURE_GENERALE:
-                lecons += lecons_de_la_hierarchie(lignes, date)
+            if nom == CULTURE_GENERALE:
+                lecons += lecons_de_la_hierarchie(lignes, type_source, date)
 
     examens = {}
     for epreuve, composants in EXAMENS:
@@ -173,18 +170,20 @@ HIERARCHIE = ('categorie_nom', 'sous_categorie_nom', 'domaine_nom', 'lecon_nom')
 
 
 def placer(ligne):
-    """Donne à une question de quiz sa place dans la hiérarchie ; en culture générale, la leçon change aussi"""
+    """Donne à une question sa place dans la hiérarchie ; en culture générale, la leçon change aussi.
+    Une question dont la leçon ne vient pas du générateur n'est pas modifiée."""
     if ligne['matiere_nom'] == CULTURE_GENERALE:
-        place = ranger(ligne['texte'], ligne['explication'], ligne['lecon_nom'])
+        place = ranger(ligne['texte'], ligne.get('explication'), ligne['lecon_nom'])
     else:
         place = regrouper(ligne['matiere_nom'], ligne['lecon_nom'])
-    ligne.update(zip(HIERARCHIE, place))
+    ligne.update(zip(HIERARCHIE, place or ()))
+    return ligne
 
 
-def lecons_de_la_hierarchie(lignes, date):
+def lecons_de_la_hierarchie(lignes, type_source, date):
     """Plan de la culture générale : une ligne par leçon, avec le nombre de questions ajoutées cette semaine"""
     comptes = Counter(tuple(ligne[colonne] for colonne in HIERARCHIE) for ligne in lignes)
-    return [{**dict(zip(HIERARCHIE, place)), 'nom': place[-1], 'matiere_nom': CULTURE_GENERALE, 'type_lecon': 'quiz', 'ordre': 100 + ordre,
+    return [{**dict(zip(HIERARCHIE, place)), 'nom': place[-1], 'matiere_nom': CULTURE_GENERALE, 'type_lecon': type_source, 'ordre': 100 + ordre,
              'description': f'{place[1]} : {place[-1].lower()}', 'nombre_questions': nombre, 'date_generation': date}
             for ordre, (place, nombre) in enumerate(sorted(comptes.items()), start=1)]
 

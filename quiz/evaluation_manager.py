@@ -41,8 +41,10 @@ class EvaluationManager:
             'week_end': fin,
         }
 
-    def create_matiere_evaluation_session(self, matiere_id, nb_questions=None):
-        """Lève ValueError si la matière n'a pas de question, LimiteAtteinte si la journée est épuisée"""
+    def create_matiere_evaluation_session(self, matiere_id, nb_questions=None, lecon_id=None):
+        """Évaluation sur une leçon, ou sur toute la matière sans lecon_id.
+        Lève ValueError si la matière n'a pas de question, LimiteAtteinte si la journée est épuisée
+        """
         matiere = Matiere.objects.filter(id=matiere_id, choix_concours='ENA').first()
         if not matiere:
             raise ValueError('Matière ENA introuvable')
@@ -50,12 +52,20 @@ class EvaluationManager:
             souhaite = max(int(nb_questions or self.QUESTIONS_PER_EVALUATION), 1)
         except (TypeError, ValueError):
             raise ValueError('Nombre de questions invalide')
+        questions, lecon = self.questions(matiere.id), None
+        if lecon_id:
+            if not str(lecon_id).isdecimal():
+                raise ValueError('Leçon invalide')
+            lecon = Lecon.objects.filter(id=lecon_id, matiere=matiere, type_lecon='evaluation', active=True).first()
+            if not lecon:
+                raise ValueError('Leçon d\'évaluation introuvable')
+            questions = questions.filter(lecon=lecon)
         nombre = tirage.nombre_autorise(self.user, matiere, 'evaluation', souhaite)
-        tirees = tirage.tirer_questions(self.user, self.questions(matiere.id), nombre)
+        tirees = tirage.tirer_questions(self.user, questions, nombre)
         if not tirees:
             raise ValueError(f'Aucune question d\'évaluation disponible en {matiere.nom}')
         # La session doit porter une leçon : la plus représentée dans le tirage
-        lecon = Lecon.objects.filter(questions__in=tirees).annotate(n=models.Count('questions')).order_by('-n', 'id').first()
+        lecon = lecon or Lecon.objects.filter(questions__in=tirees).annotate(n=models.Count('questions')).order_by('-n', 'id').first()
         with transaction.atomic():
             session = SessionQuiz.objects.create(
                 utilisateur=self.user, matiere=matiere, lecon=lecon, nb_questions=len(tirees), choix_concours='ENA')

@@ -591,6 +591,7 @@ class SessionQuizViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
                     'question_id': question.id,
                     'question_text': question.texte,
                     'type_question': question.type_question,
+                    'image_base64': question.image_base64,
                     'choix': choix_list,
                     'reponse_correcte': reponse_correcte,
                     'user_answer': user_answer,
@@ -2759,7 +2760,9 @@ class ENANavigationViewSet(viewsets.ViewSet):
     
     @action(detail=False, methods=['get'])
     def arborescence(self, request):
-        """Toute la hiérarchie d'une matière en un appel : catégories > sous-catégories > leçons de quiz.
+        """Toute la hiérarchie d'une matière en un appel : catégories > sous-catégories > leçons.
+
+        ?type_source=evaluation donne les leçons d'évaluation ; sans ce paramètre, celles de quiz.
 
         Le domaine est donné à titre indicatif sur chaque leçon. Les leçons sans sous-catégorie
         sont dans « autres_lecons » ; celles sans question ne sont pas renvoyées.
@@ -2767,11 +2770,14 @@ class ENANavigationViewSet(viewsets.ViewSet):
         matiere_id = request.query_params.get('matiere_id', '')
         if not matiere_id.isdecimal():
             return Response({'error': 'Paramètre matiere_id requis'}, status=400)
+        type_source = request.query_params.get('type_source', 'quiz')
+        if type_source not in ('quiz', 'evaluation'):
+            return Response({'error': 'type_source doit être quiz ou evaluation'}, status=400)
         matiere = get_object_or_404(Matiere, id=matiere_id, choix_concours='ENA')
 
         par_sous_categorie, autres = {}, []
-        lecons = Lecon.objects.filter(matiere=matiere, type_lecon='quiz', active=True).select_related(
-            'domaine').annotate(nb=models.Count('questions')).filter(nb__gt=0).order_by('ordre', 'nom')
+        lecons = Lecon.objects.filter(matiere=matiere, type_lecon=type_source, active=True).select_related(
+            'domaine').annotate(nb=models.Count('questions', filter=models.Q(questions__type_source=type_source))).filter(nb__gt=0).order_by('ordre', 'nom')
         for lecon in lecons:
             donnees = {'id': lecon.id, 'nom': lecon.nom, 'nb_questions': lecon.nb,
                        'domaine': lecon.domaine.nom if lecon.domaine else None}

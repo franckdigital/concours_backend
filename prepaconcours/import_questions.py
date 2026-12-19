@@ -14,10 +14,11 @@ from django.db import transaction
 
 from .correction import TYPES_TEXTE, lettres, vrai_faux
 from .generateur.base import cle
+from .generateur.production import placer
 from .import_complet import MODES_CORRECTION, TYPES_QUESTION, _choix, _entier, _obligatoire, _parmi
 from .models import MATIERES_EXAMEN_NATIONAL, Choix, Matiere, Question, QuestionExamen
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_domaine, trouver_ou_creer_lecon
-from .rangement import ranger_les_quiz
+from .rangement import ranger_les_lecons
 
 MATIERES_EXAMEN = [code for code, _ in MATIERES_EXAMEN_NATIONAL]
 
@@ -71,6 +72,8 @@ class _ImportQuiz:
 
     def __call__(self, ligne):
         texte = _obligatoire(ligne, 'texte')
+        if not ligne.get('categorie_nom') and ligne.get('matiere_nom') and ligne.get('lecon_nom'):
+            ligne = placer(dict(ligne))  # classeur produit avant que les évaluations n'aient leur thématique
         type_question = _parmi((ligne.get('type_question') or 'choix_unique').lower(), TYPES_QUESTION, 'type_question')
         nom_matiere = _obligatoire(ligne, 'matiere_nom')
         if type_question in TYPES_TEXTE:
@@ -205,8 +208,7 @@ def importer_questions(fichier, type_source, creer_matieres=False):
     if type_source == 'quiz' and 'texte' not in donnees.columns:
         # Le modèle de « Import Excel » nomme cette colonne autrement
         donnees = donnees.rename(columns={'texte_question': 'texte'})
-    if type_source == 'quiz':
-        ranger_les_quiz()  # avant l'import, sinon les questions déjà là seraient ajoutées une seconde fois
+    ranger_les_lecons(type_source)  # avant l'import, sinon les questions déjà là seraient ajoutées une seconde fois
     return _importer_lignes(donnees, ('texte', 'type_question', 'matiere_nom'),
                             _ImportQuiz(type_source, creer_matieres))
 
