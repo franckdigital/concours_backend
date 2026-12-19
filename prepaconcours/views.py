@@ -30,6 +30,7 @@ class DifficulteViewSet(viewsets.ViewSet):
         return Response(niveaux)
 
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView, TokenBlacklistView
+from .classement import classement_pour
 from .models import (
     Cycle, Matiere, Utilisateur, Question, Choix,
     Tentative, ReponseTentative, Certificat, ImportExcel, SessionQuiz,
@@ -4036,55 +4037,9 @@ class SessionCompositionViewSet(EcritureAdminMixin, viewsets.ModelViewSet):
 
     @action(detail=False, methods=['get'])
     def classement(self, request):
-        """Classement national : meilleure composition de chaque candidat, du score le plus haut au plus bas"""
-        matiere = request.query_params.get('matiere', None)
-
-        # Les entraînements ne sont pas classés
-        queryset = SessionComposition.objects.filter(
-            est_terminee=True, type_session='composition'
-        ).select_related('utilisateur')
-
-        if matiere:
-            queryset = queryset.filter(matiere_combinee=matiere)
-
-        # À score égal, la composition rendue la première passe devant
-        meilleures = {}
-        for session in queryset.order_by('-score_final', 'date_fin', 'id'):
-            meilleures.setdefault(session.utilisateur_id, session)
-
-        classement_data = []
-        current_user_id = request.user.id
-
-        for rang, session in enumerate(meilleures.values(), 1):
-            user = session.utilisateur
-            classement_data.append({
-                'id': session.id,
-                'rang': rang,
-                'utilisateur': {
-                    'id': user.id,
-                    'nom_complet': user.nom_complet or user.email or 'Anonyme',
-                },
-                'score': round(session.score_final or 0, 2),
-                'bonnes_reponses': session.nombre_bonnes_reponses or 0,
-                'total_questions': session.nombre_total_questions or 0,
-                'matiere': session.matiere_combinee,
-                'date_composition': session.date_fin.isoformat() if session.date_fin else None,
-                'is_current_user': user.id == current_user_id
-            })
-        
-        # Trouver la position de l'utilisateur actuel
-        user_position = None
-        for entry in classement_data:
-            if entry['is_current_user']:
-                user_position = entry['rang']
-                break
-        
-        return Response({
-            'success': True,
-            'classement': classement_data[:100],  # Top 100
-            'total_participants': len(classement_data),
-            'user_position': user_position
-        })
+        """Les 10 premiers et les voisins du candidat, notes sur 20. ?matiere= pour une seule épreuve."""
+        matiere = request.query_params.get('matiere') or None
+        return Response({'success': True, **classement_pour(request.user, matiere)})
 
 
 # === ViewSet pour les configurations de composition ===

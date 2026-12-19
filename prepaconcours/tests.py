@@ -456,6 +456,51 @@ class TirageTest(TestCase):
         self.assertEqual(len(tirages[2] - tirages[0] - tirages[1]), 10)
 
 
+class ClassementTest(TestCase):
+    """Notes sur 20, dix premiers, puis les voisins du candidat"""
+
+    def setUp(self):
+        self.candidats = [Utilisateur.objects.create_user(f'c{i}@test.ci', 'x', nom_complet=f'Candidat {i}') for i in range(1, 16)]
+
+    def composer(self, candidat, points, matiere='anglais', total=20, jours=0, **autres):
+        return SessionComposition.objects.create(
+            utilisateur=candidat, matiere_combinee=matiere, duree_prevue=45, est_terminee=True, score_final=points,
+            nombre_total_questions=total, date_fin=timezone.now() - timedelta(days=jours), **autres)
+
+    def lire(self, candidat, matiere=''):
+        client = APIClient()
+        client.force_authenticate(candidat)
+        return client.get(f'/api/sessions_composition/classement/?matiere={matiere}').data
+
+    def test_premiers_et_voisins(self):
+        for i, candidat in enumerate(self.candidats):
+            self.composer(candidat, 10 - i * 0.5)
+        rangs = lambda donnees, cle: [c['rang'] for c in donnees[cle]]
+        for numero, voisins in ((1, []), (9, [11]), (10, [11, 12]), (13, [11, 12, 13, 14, 15]), (15, [13, 14, 15])):
+            donnees = self.lire(self.candidats[numero - 1], 'anglais')
+            self.assertEqual((rangs(donnees, 'classement'), rangs(donnees, 'autour')), (list(range(1, 11)), voisins))
+            self.assertEqual((donnees['user_position'], donnees['total_participants']), (numero, 15))
+        self.assertEqual([c['score'] for c in donnees['autour']], [8, 7, 6])
+        self.assertEqual([c['is_current_user'] for c in donnees['autour']], [False, False, True])
+        absent = self.lire(Utilisateur.objects.create_user('z@test.ci', 'x', nom_complet='Z'), 'anglais')
+        self.assertEqual((absent['user_position'], absent['autour']), (None, []))
+
+    def test_toutes_les_epreuves(self):
+        a, b, c, d = self.candidats[:4]
+        self.composer(a, 10)  # 20 / 20 en anglais seulement : 1 x 20 / 5
+        self.composer(b, 11, 'logique_combinee', 40)  # 11 / 20, coefficient 2
+        self.composer(b, 5)  # 10 / 20
+        self.composer(b, 2)  # moins bonne : ne compte pas
+        self.composer(c, 2, jours=1)
+        self.composer(d, 2, jours=2)
+        self.composer(d, 10, type_session='entrainement')
+        toutes = self.lire(a)
+        self.assertEqual([(x['utilisateur']['id'], x['score'], x['epreuves']) for x in toutes['classement']],
+                         [(b.id, 6.4, 2), (a.id, 4, 1), (d.id, 0.8, 1), (c.id, 0.8, 1)])  # à égalité, le premier à finir
+        self.assertEqual([x['utilisateur']['id'] for x in self.lire(a, 'anglais')['classement']], [a.id, b.id, d.id, c.id])
+        self.assertNotIn('@', str(toutes))
+
+
 class GenerationTest(TestCase):
     """Commande generer_questions, import des classeurs produits et suivi dans l'administration"""
 
