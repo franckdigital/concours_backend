@@ -13,9 +13,9 @@ PREMIERS = 10
 VOISINS = 2
 
 
-def _note(session):
-    maximum = session['nombre_total_questions'] * POINTS_PAR_QUESTION
-    return (session['score_final'] or 0) / maximum * 20 if maximum else 0
+def note_sur_20(points, questions):
+    maximum = questions * POINTS_PAR_QUESTION
+    return (points or 0) / maximum * 20 if maximum else 0
 
 
 def _meilleures(matiere):
@@ -26,7 +26,7 @@ def _meilleures(matiere):
     candidats = {}
     for session in sessions.order_by('date_fin', 'id').values(
             'id', 'utilisateur_id', 'matiere_combinee', 'score_final', 'nombre_bonnes_reponses', 'nombre_total_questions', 'date_fin'):
-        session['note'] = _note(session)
+        session['note'] = note_sur_20(session['score_final'], session['nombre_total_questions'])
         epreuves = candidats.setdefault(session['utilisateur_id'], {})
         retenue = epreuves.get(session['matiere_combinee'])
         if not retenue or session['note'] > retenue['note']:

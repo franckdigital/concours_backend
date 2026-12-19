@@ -356,6 +356,7 @@ class Utilisateur(AbstractBaseUser, PermissionsMixin):
     last_login_ua = models.TextField(null=True, blank=True)
     last_login_device = models.TextField(null=True, blank=True)
     cycle = models.ForeignKey(Cycle, null=True, blank=True, on_delete=models.SET_NULL)
+    notifications_vues_le = models.DateTimeField(null=True, blank=True, editable=False)
     plan_test_utilise = models.BooleanField(default=False, help_text="Indique si l'utilisateur a déjà utilisé le plan test gratuit")
 
     USERNAME_FIELD = 'email'
@@ -1689,3 +1690,30 @@ class LeconCoursFP(models.Model):
         """Vérifie si la leçon a une vidéo"""
         return bool(self.video_url or self.video_embed_url)
 
+
+
+class Notification(models.Model):
+    """Message affiché par la cloche de l'application. Sans utilisateur : annonce à tous les candidats."""
+    TYPES = [
+        ('annonce', 'Annonce'), ('bienvenue', 'Bienvenue'), ('evaluation', 'Évaluation'),
+        ('examen', 'Examen'), ('resultat', 'Résultat'), ('abonnement', 'Abonnement'),
+    ]
+    LIENS = [
+        ('quiz', 'Quiz'), ('evaluation', 'Évaluations'), ('examen', 'Examens'),
+        ('classement', 'Classement national'), ('abonnement', 'Abonnements'),
+    ]
+
+    utilisateur = models.ForeignKey(Utilisateur, null=True, blank=True, on_delete=models.CASCADE, related_name='notifications')
+    cle = models.CharField(max_length=60, null=True, blank=True, editable=False, help_text="Évite d'envoyer deux fois un message automatique")
+    type = models.CharField(max_length=20, choices=TYPES, default='annonce')
+    titre = models.CharField(max_length=100)
+    texte = models.TextField(max_length=1000)
+    lien = models.CharField(max_length=20, choices=LIENS, blank=True, default='', help_text="Page ouverte par un clic")
+    date_creation = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        ordering = ['-date_creation', '-id']
+        constraints = [models.UniqueConstraint(fields=['utilisateur', 'cle'], name='notification_unique')]
+
+    def __str__(self):
+        return self.titre

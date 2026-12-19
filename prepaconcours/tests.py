@@ -501,6 +501,68 @@ class ClassementTest(TestCase):
         self.assertNotIn('@', str(toutes))
 
 
+class NotificationsTest(TestCase):
+    """La cloche de l'accueil : messages automatiques et annonces"""
+
+    def setUp(self):
+        self.user = Utilisateur.objects.create_user('n@test.ci', 'x', nom_complet='N')
+        self.api = APIClient()
+        self.api.force_authenticate(self.user)
+
+    def lire(self):
+        self.user.refresh_from_db()
+        return self.api.get('/api/notifications/').data
+
+    def abonner(self, fin, duree='1_mois'):
+        plan = Plan.objects.update_or_create(code='basique', defaults={'nom': 'Plan Basique', 'prix': 2000, 'duree': duree})[0]
+        Abonnement.objects.all().delete()
+        return Abonnement.objects.create(utilisateur=self.user, plan=plan, statut='actif', date_fin=timezone.now() + fin)
+
+    def titres(self):
+        return [n['titre'] for n in self.lire()['notifications']]
+
+    def test_lecture_et_annonces(self):
+        admin = APIClient()
+        admin.force_authenticate(Utilisateur.objects.create_superuser('a@test.ci', 'x', nom_complet='A'))
+        self.assertEqual((self.lire()['non_lues'], self.lire()['non_lues']), (1, 1))  # bienvenue, une seule fois
+        self.api.post('/api/notifications/lues/')
+        self.assertEqual((self.lire()['non_lues'], self.lire()['notifications'][0]['lue']), (0, True))
+
+        annonce = {'titre': 'Concours ouvert', 'texte': 'Inscriptions en ligne.', 'lien': 'examen'}
+        self.assertEqual(self.api.post('/api/admin/notifications/', annonce).status_code, 403)
+        self.assertEqual(admin.post('/api/admin/notifications/', {**annonce, 'lien': 'ailleurs'}).status_code, 400)
+        cree = admin.post('/api/admin/notifications/', annonce).data
+        recue = self.lire()
+        self.assertEqual((recue['non_lues'], recue['notifications'][0]['titre'], recue['notifications'][0]['type']), (1, 'Concours ouvert', 'annonce'))
+        self.assertEqual(len(admin.get('/api/admin/notifications/').data), 1)  # sans les messages personnels
+        # Inscrit après l'annonce
+        self.user = Utilisateur.objects.create_user('m@test.ci', 'x', nom_complet='M')
+        self.api.force_authenticate(self.user)
+        self.assertEqual(len(self.lire()['notifications']), 1)
+        self.assertEqual(admin.delete(f"/api/admin/notifications/{cree['id']}/").status_code, 204)
+
+    def test_messages_automatiques(self):
+        self.abonner(timedelta(days=20))
+        self.assertIn('Plan Basique activé', self.titres())
+        self.assertNotIn('Votre abonnement se termine bientôt', self.titres())
+        self.abonner(timedelta(days=2))
+        self.assertIn('Votre abonnement se termine bientôt', self.titres())
+        self.abonner(timedelta(days=-1))
+        self.assertIn('Votre abonnement est terminé', self.titres())
+        SessionComposition.objects.create(
+            utilisateur=self.user, matiere_combinee='anglais', duree_prevue=45, est_terminee=True, score_final=6.5,
+            nombre_total_questions=20, date_fin=timezone.now())
+        self.assertIn('13 / 20', self.lire()['notifications'][0]['texte'])
+        self.assertNotIn("L'évaluation vous est ouverte", self.titres())
+        matiere = Matiere.objects.create(nom='Anglais')
+        for source, score, titre in (('quiz', 30, "L'évaluation vous est ouverte"), ('evaluation', 80, 'La composition nationale vous est ouverte')):
+            session = SessionQuiz.objects.create(utilisateur=self.user, matiere=matiere, choix_concours='ENA', statut='terminee')
+            session.questions.add(Question.objects.create(texte=source, matiere=matiere, type_source=source))
+            Tentative.objects.create(utilisateur=self.user, session=session, matiere=matiere, choix_concours='ENA', terminee=True, score=score)
+            self.assertIn(titre, self.titres())
+        self.assertEqual(len(self.titres()), len(set(self.titres())) + 1)  # deux abonnements activés
+
+
 class GenerationTest(TestCase):
     """Commande generer_questions, import des classeurs produits et suivi dans l'administration"""
 

@@ -36,6 +36,7 @@ from .views import (
     # Cours Fonction Publique (PDF/Video)
     MatiereCoursFPViewSet, LeconCoursFPViewSet
 )
+from .notifications import AnnonceViewSet, liste as notifications_liste, marquer_lues
 from .views_auth import code_pin_view, login_view, profile_view
 # Import des vues IA
 from .views_ai import ai_chat
@@ -106,8 +107,12 @@ router.register(r'fp/sessions', SessionQuizFPViewSet, basename='sessions_fp')
 router.register(r'fp/cours/matieres', MatiereCoursFPViewSet, basename='matieres_cours_fp')
 router.register(r'fp/cours/lecons', LeconCoursFPViewSet, basename='lecons_cours_fp')
 
+router.register(r'admin/notifications', AnnonceViewSet, basename='annonces')
+
 urlpatterns = [
     path('', include(router.urls)),
+    path('notifications/', notifications_liste, name='notifications'),
+    path('notifications/lues/', marquer_lues, name='notifications_lues'),
     path('profile/', user_profile, name='user-profile'),
     path('user/profile/', user_profile, name='user-profile-alt'),  # Endpoint pour le frontend
     path('user/stats/', user_stats, name='user-stats'),
