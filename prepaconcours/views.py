@@ -9,6 +9,7 @@ import logging
 from . import correction, tirage
 from .import_questions import importer_questions, importer_questions_examen
 from .recherche_import import trouver_matiere_ena, trouver_ou_creer_lecon
+from .statistiques import statistiques_utilisateur
 from .suivi import ListeQuestionsMixin, suivi
 
 from rest_framework import viewsets
@@ -140,104 +141,16 @@ def user_profile(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def user_stats(request):
-    """Endpoint pour récupérer les statistiques dynamiques de l'utilisateur
-    
-    Paramètres GET optionnels:
-    - concours: 'ENA' ou 'fonction_publique' pour filtrer par type de concours
     """
-    user = request.user
-    concours_filter = request.GET.get('concours', None)  # 'ENA', 'fonction_publique' ou None (tous)
-    
+    Statistiques de l'utilisateur.
+    ?concours=ENA ou ?concours=fonction_publique ; les deux ensemble sans ce paramètre.
+    """
     try:
-        # Récupérer les sessions quiz de l'utilisateur (avec filtrage optionnel)
-        sessions_quiz = SessionQuiz.objects.filter(utilisateur=user)
-        if concours_filter:
-            sessions_quiz = sessions_quiz.filter(choix_concours=concours_filter)
-        
-        # Récupérer les tentatives liées à ces sessions
-        tentatives = Tentative.objects.filter(
-            utilisateur=user,
-            session__in=sessions_quiz
-        )
-        tentatives_terminees = tentatives.filter(terminee=True)
-        
-        # Calculs des statistiques
-        total_quizzes = sessions_quiz.count()
-        completed_quizzes = sessions_quiz.filter(
-            tentatives__in=tentatives_terminees
-        ).distinct().count()
-        
-        # Score moyen des tentatives terminées
-        scores = list(tentatives_terminees.values_list('score', flat=True))
-        scores = [s for s in scores if s is not None]  # Filtrer les None
-        average_score = sum(scores) / len(scores) if scores else 0
-        
-        # Meilleur score
-        best_score = max(scores) if scores else 0
-        
-        # Temps total passé (en secondes)
-        total_time = sum(
-            tentative.temps_total_en_secondes or 0 
-            for tentative in tentatives_terminees
-        )
-        
-        # Si le temps total est 0 mais qu'il y a des quiz terminés, estimer le temps
-        # (environ 10 minutes par quiz en moyenne)
-        if total_time == 0 and completed_quizzes > 0:
-            total_time = completed_quizzes * 10 * 60  # 10 minutes en secondes par quiz
-        
-        # Matière favorite (la plus jouée)
-        matieres_count = {}
-        for session in sessions_quiz:
-            matiere_nom = session.matiere.nom if session.matiere else 'Inconnue'
-            matieres_count[matiere_nom] = matieres_count.get(matiere_nom, 0) + 1
-        
-        favorite_subject = max(matieres_count, key=matieres_count.get) if matieres_count else 'Aucune'
-        
-        # Série actuelle (jours consécutifs avec au moins une tentative)
-        from datetime import datetime, timedelta
-        today = timezone.now().date()
-        streak = 0
-        current_date = today
-        
-        while True:
-            if tentatives.filter(date_test__date=current_date).exists():
-                streak += 1
-                current_date -= timedelta(days=1)
-            else:
-                break
-        
-        # Activité récente (20 dernières tentatives pour avoir un historique plus complet)
-        recent_tentatives = tentatives_terminees.order_by('-date_test')[:20]
-        recent_activity = []
-        
-        for tentative in recent_tentatives:
-            session = tentative.session
-            recent_activity.append({
-                'date': tentative.date_test.strftime('%Y-%m-%d'),
-                'score': tentative.score or 0,
-                'subject': session.matiere.nom if session and session.matiere else 'Quiz général',
-                'concours': session.choix_concours if session else 'ENA'
-            })
-        
-        stats = {
-            'totalQuizzes': total_quizzes,
-            'completedQuizzes': completed_quizzes,
-            'averageScore': round(average_score, 1),
-            'totalTimeSpent': total_time,
-            'favoriteSubject': favorite_subject,
-            'bestScore': round(best_score, 1),
-            'streak': streak,
-            'recentActivity': recent_activity,
-            'concoursFilter': concours_filter or 'all'
-        }
-        
-        return Response(stats)
-        
-    except Exception as e:
-        logger.error(f'Erreur calcul statistiques utilisateur: {e}')
+        return Response(statistiques_utilisateur(request.user, request.GET.get('concours') or None))
+    except Exception:
+        logger.exception('Erreur calcul statistiques utilisateur')
         return Response(
-            {'error': 'Erreur lors du calcul des statistiques'}, 
+            {'error': 'Erreur lors du calcul des statistiques'},
             status=status.HTTP_500_INTERNAL_SERVER_ERROR
         )
 

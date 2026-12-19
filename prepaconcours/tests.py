@@ -18,7 +18,7 @@ from .generateur.base import cle
 from .generateur.production import MATIERES
 from .generateur.thematiques import regrouper
 from .rangement import ranger_culture_generale, ranger_les_quiz
-from .models import Abonnement, Plan, Transaction, Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
+from .models import Abonnement, CategorieFP, ConcoursFP, DomaineFP, LeconFP, MatiereFP, Plan, SessionQuizFP, SousCategorieFP, Tentative, Transaction, Categorie, ConfigurationComposition, Cycle, Domaine, ImportExcel, Lecon, Matiere, Question, QuestionExamen, SessionComposition, SessionQuiz, SousCategorie, Utilisateur
 
 SEED = Path(settings.BASE_DIR) / 'seeds' / 'seed_concours.xlsx'
 
@@ -783,3 +783,65 @@ class PlansTest(TestCase):
         Abonnement.objects.update(plan=Plan.objects.get(code='test'))
         self.assertEqual(self.candidat.post('/api/examens-nationaux/creer_session_examen/').status_code, 403)
         self.assertIn('plan payant', composer().data['detail'])
+
+
+class StatistiquesTest(TestCase):
+    def setUp(self):
+        self.user = Utilisateur.objects.create_user('awa@test.ci', '0712345678', 'x', nom_complet='Awa Kone')
+        self.client = APIClient()
+        self.client.force_authenticate(self.user)
+        self.anglais = Matiere.objects.create(nom='Anglais', choix_concours='ENA', tour_ena='premier_tour')
+        self.droit = Matiere.objects.create(nom='Droit', choix_concours='ENA', tour_ena='premier_tour')
+
+    def quiz(self, matiere, score, jours=0, secondes=60):
+        """`score` None : quiz commencé, pas terminé"""
+        session = SessionQuiz.objects.create(utilisateur=self.user, matiere=matiere)
+        Tentative.objects.create(
+            utilisateur=self.user, matiere=matiere, session=session, score=score, terminee=score is not None,
+            temps_total_en_secondes=secondes, date_test=timezone.now() - timedelta(days=jours))
+
+    def quiz_fp(self, score):
+        concours = ConcoursFP.objects.create(nom='FP')
+        matiere = MatiereFP.objects.create(concours=concours, nom='Civisme')
+        categorie = CategorieFP.objects.create(matiere=matiere, nom='c')
+        sous = SousCategorieFP.objects.create(categorie=categorie, nom='s')
+        lecon = LeconFP.objects.create(domaine=DomaineFP.objects.create(sous_categorie=sous, nom='d'), nom='l')
+        SessionQuizFP.objects.create(utilisateur=self.user, lecon=lecon, statut='terminee', score=score, temps_total_secondes=30)
+        SessionQuizFP.objects.create(utilisateur=self.user, lecon=lecon)  # ouvert, aucune réponse
+
+    def stats(self, concours=''):
+        reponse = self.client.get(f'/api/user/stats/?concours={concours}')
+        self.assertEqual(reponse.status_code, 200)
+        return reponse.json()
+
+    def test_sans_quiz(self):
+        stats = self.stats()
+        self.assertEqual((stats['totalQuizzes'], stats['averageScore'], stats['streak'], stats['matieres']), (0, 0, 0, []))
+        self.assertEqual(len(stats['semaines']), 6)
+
+    def test_calculs(self):
+        for score, jours in ((40, 3), (60, 2), (85.5, 1)):
+            self.quiz(self.anglais, score, jours)
+        self.quiz(self.droit, 20, 10)
+        self.quiz(self.droit, None, 10)
+        SessionQuiz.objects.create(utilisateur=self.user, matiere=self.droit)  # ouvert, aucune réponse
+        self.quiz_fp(70)
+
+        ena = self.stats('ENA')
+        self.assertEqual((ena['totalQuizzes'], ena['completedQuizzes'], ena['totalTimeSpent']), (5, 4, 240))
+        self.assertEqual((ena['averageScore'], ena['bestScore']), (51.4, 85.5))  # des nombres, pas du texte
+        self.assertEqual((ena['streak'], ena['bestStreak'], ena['favoriteSubject']), (3, 3, 'Anglais'))
+        self.assertEqual(ena['matieres'], [
+            {'nom': 'Anglais', 'quiz': 3, 'moyenne': 61.8, 'meilleur': 85.5, 'progression': 45.5},
+            {'nom': 'Droit', 'quiz': 1, 'moyenne': 20.0, 'meilleur': 20.0, 'progression': None}])
+        self.assertEqual(sum(s['quiz'] for s in ena['semaines']), 4)
+        self.assertEqual(ena['recentActivity'][0]['score'], 85.5)
+
+        fp = self.stats('fonction_publique')
+        self.assertEqual((fp['totalQuizzes'], fp['averageScore'], fp['favoriteSubject']), (1, 70, 'Civisme'))
+        self.assertEqual(self.stats()['completedQuizzes'], 5)
+
+    def test_serie_interrompue(self):
+        for jours in (2, 3, 4):
+            self.quiz(self.anglais, 50, jours)
+        self.assertEqual((self.stats()['streak'], self.stats()['bestStreak']), (0, 3))
